@@ -6,6 +6,7 @@
 import { compile, parse, type AST } from 'svelte/compiler';
 import { IMPORTANT, parse_css_text } from './style.ts';
 import { MEDIA_FEATURES, media_constant, parse_media_query } from './media.ts';
+import { preprocess } from './preprocess.ts';
 import type { ClassRule, Pseudo, RootRule } from './types.ts';
 
 type Warn = (message: string) => void;
@@ -208,7 +209,9 @@ function file_key(path: string) {
  */
 export function compile_source(source: string, path: string, renderer_module: string, warn: Warn = console.warn, hot = false): string {
 	let scope = null as string | null;
-	source = collapse_whitespace(source);
+	const preprocessed = preprocess(source, renderer_module);
+	for (const warning of preprocessed.warnings) warn(`[gpuix-svelte] ${path}: ${warning}`);
+	source = collapse_whitespace(preprocessed.code);
 
 	const { js, warnings, ast } = compile(source, {
 		filename: path,

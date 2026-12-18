@@ -118,8 +118,8 @@ files, spawn processes, open SQLite databases and load native addons directly.
   middle clicks are `onauxclick`.
   → [docs/styling.md#what-works-and-what-does-not](docs/styling.md#what-works-and-what-does-not)
 - **Inputs report through events**, with the value on the event:
-  `<input value={text} onchange={(e) => (text = e.value)} />`. There is no `bind:`, and
-  `{@attach}` hands you the element. → [docs/guide.md](docs/guide.md)
+  `<input value={text} onchange={(e) => (text = e.value)} />`, which is what `bind:value` compiles
+  to, and `{@attach}` or `bind:this` hands you the element. → [docs/guide.md](docs/guide.md#markup-written-for-a-browser)
 - **Keyboard shortcuts** go through `on_window_key('keydown', handler)`, which hears keys
   whatever has focus. → [docs/guide.md](docs/guide.md#keyboard-shortcuts-and-focus)
 - **`Scroller`, `Portal`, `Tooltip`, `Popover` and `RtlText` ship with the package**: a scroll

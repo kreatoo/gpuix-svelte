@@ -3,9 +3,12 @@
  * the `experimental.customRenderer` that `src/compile.ts` passes — so it reports DOM
  * a11y advice (keyboard handlers beside clicks, roles on static elements) the examples were
  * not written against, though `role` and `aria-*` do reach GPUI's accessibility tree.
- * Nothing at runtime reads this file.
+ * Nothing at runtime reads this file. The preprocessor is the loaders' own, so `bind:` and the rest type-check as they compile.
  */
+import { gpuix_preprocess } from './src/preprocess.ts';
+
 export default {
+	preprocess: [gpuix_preprocess()],
 	compilerOptions: {
 		experimental: { customRenderer: 'gpuix-svelte/renderer' },
 		warningFilter: (warning) => !warning.code.startsWith('a11y_')

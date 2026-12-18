@@ -614,8 +614,8 @@ user-facing page and `packages/ui/README.md` the npm readme. The design:
 - **Per-renderer differences stay in `src/shared.ts`** (spreads such as `own_hitbox`, `test_id`,
   `aria_*`, `drag_handlers`; reads such as `bounds_of`, `focus_node`, `holds_focus`) and
   `src/keys.ts` (`chorded`, `activates`), since the DOM typecheck refuses GPUI attributes written out
-  and GPUI measures through native. `Icon` is the one `{#if IS_GPUIX}` in markup, because `{@html}`
-  is refused under the custom renderer even in a branch. The components' own comments carry the
+  and GPUI measures through native. `Icon` is the one `{#if IS_GPUIX}` in markup, because GPUI draws
+  its SVG through `<svg source>` while a browser needs the markup inline. The components' own comments carry the
   other per-renderer reasons (the text fields' `focused` class and disabled `.shield`, `Toggle`'s
   `motion`, `Toaster`'s key, `Select` on Alt+Down).
 - **CSS that holds on both**: no descendant selectors, no `@keyframes` (`Spinner` and `Skeleton` are
@@ -1340,8 +1340,11 @@ user-facing rules; these are the ones that bite most often, and the renderer beh
   `getSnapshot()` both builds a fresh spec and records the options `next()` counts against, so
   `search.ts` calls it once per change and keeps an unchanged spec's identity — Svelte skips an
   identical attribute, which spares a `setCustomProp` per reported count.
-- `bind:` is refused by the compiler under `customRenderer`; use `{@attach (node) => ...}`, whose
-  node is the shadow node, with `node.nativeId` for native calls (`getElementBounds` reports the
+- `bind:` on elements, `<svelte:window>` and `{@html}` are refused by the compiler under
+  `customRenderer`, so `src/preprocess.ts` rewrites them first (inside `compile_source`, keeping line
+  numbers) into attributes, `{@attach}` and effects over the helpers in `src/compat.ts`; a binding it
+  has no rewrite for is left for the compiler to refuse. In the library's own code, use
+  `{@attach (node) => ...}`, whose node is the shadow node, with `node.nativeId` for native calls (`getElementBounds` reports the
   border box, a clipped child its full size). The scroll offset moves after the wheel event returns,
   so take it from `onscrollchange`, as `Scroller` does.
 

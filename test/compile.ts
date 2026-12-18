@@ -109,7 +109,7 @@ const line_of = (source: string) => {
 const collapsed = collapse_whitespace('<div>\n\tone\n\ttwo\n</div>');
 check(
 	'every line keeps its number, so an error after wrapped text points where it did',
-	[collapsed.split('\n').length, collapsed === '<div>\n\tone<!--\n\t--> two\n</div>', line_of('<script>let n = 1;</script>\n<div>\n\tone\n\ttwo\n</div>\n<input bind:value={n} />'), collapse_whitespace('<div>\n{#if}')],
+	[collapsed.split('\n').length, collapsed === '<div>\n\tone<!--\n\t--> two\n</div>', line_of('<script>let n = 1;</script>\n<div>\n\tone\n\ttwo\n</div>\n<input type="checkbox" bind:group={n} />'), collapse_whitespace('<div>\n{#if}')],
 	[4, true, 6, '<div>\n{#if}']
 );
 

@@ -3,7 +3,7 @@
 	import { ICONS, type IconName } from 'gpuix-svelte-ui/icons';
 
 	// GPUI draws SVG markup through <svg source>, tinted with the element's colour. A browser needs the
-	// markup inline, and `{@html}` is refused under the custom renderer, so an attachment writes it.
+	// markup inline, which an attachment writes.
 	let { name = null, source = null, size = 16 }: { name?: IconName | null; source?: string | null; size?: number } = $props();
 
 	const markup = $derived(source ?? (name ? ICONS[name] : ''));

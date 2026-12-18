@@ -246,8 +246,9 @@ is a whole library written this way, typechecked as DOM markup and as GPUI marku
   project's `svelte-check` types every element as a DOM element and would flag `testid`,
   `hover=` and `GpuixEvent`, so keep shared components out of its `include`, or let it check only
   the app's own files.
-- `bind:` is still refused by the compiler under the custom renderer, so it is out for a shared
-  component on both sides.
+- `bind:value`, `bind:this`, the size bindings, `<svelte:window>` and `{@html}` compile on both
+  sides: the GPUI loaders rewrite them first (see
+  [the guide](guide.md#markup-written-for-a-browser)). Other bindings are still refused there.
 
 The GPUI renderer also sends `set_css_vars` restyles, hit testing and focus through native code
 that the DOM has no equivalent for, so the two never match pixel for pixel. Fonts, line heights
