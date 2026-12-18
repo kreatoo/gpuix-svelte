@@ -130,7 +130,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
 
 async function build_in(options: BuildOptions, outdir: string, scratch: string): Promise<BuildResult> {
 	// Imported after the guard: plugin.ts imports `bun`, which Node cannot resolve.
-	const { load_module, load_svelte, resolve_native_cjs, resolve_svelte } = await import('./plugin.ts');
+	const { load_css, load_module, load_svelte, resolve_native_cjs, resolve_svelte } = await import('./plugin.ts');
 
 	const entry = to_path(options.entry);
 	const app = resolve_app_info(entry_app(entry), entry);
@@ -176,6 +176,7 @@ async function build_in(options: BuildOptions, outdir: string, scratch: string):
 			build.onResolve({ filter: /^@gpuix\/native$/ }, addon ? () => ({ path: direct }) : resolve_native_cjs);
 			build.onResolve({ filter: /^svelte(\/|$)/ }, resolve_svelte(['svelte-custom-renderer', 'production']));
 			build.onLoad({ filter: /\.svelte\.[jt]s$/ }, load_module);
+			build.onLoad({ filter: /\.css$/ }, load_css);
 			build.onLoad({ filter: /\.svelte$/ }, (args) => {
 				components++;
 				return load_svelte(args);

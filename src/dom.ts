@@ -154,6 +154,14 @@ export function set_css_vars(vars: Record<string, string | number | null>) {
 	}
 }
 
+/** The page's own `<html>`, which is what `html[...]` and `:root.x` rules match here. */
+export function set_html_attribute(name: string, value: string | null) {
+	const root = doc()?.documentElement;
+	if (!root) return;
+	if (value === null) root.removeAttribute(name);
+	else root.setAttribute(name, value);
+}
+
 export const set_keyboard_focus_dim: (enabled: boolean) => void = noop;
 
 const UNITLESS = new Set(['opacity', 'flexGrow', 'flexShrink', 'flex', 'fontWeight', 'zIndex', 'order']);

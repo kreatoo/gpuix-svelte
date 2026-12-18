@@ -1,0 +1,6 @@
+.card {
+	color: #353535;
+}
+.card :global(.g-inside) {
+	color: #363636;
+}

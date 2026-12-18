@@ -1,0 +1,32 @@
+name: bench
+
+# The PR 2 performance bar: bench/run.ts draws the same 2,000-element, 1,000-rule fixture with gpuix-svelte
+# and with a plain Rust GPUI app on the same GPUI fork (bench/reference), prints one table, and fails
+# when gpuix-svelte crosses a limit. Apple silicon only, as the limits are set for it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  darwin-arm64:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bench/reference
+      - run: node bench/run.ts --rounds 3 --json bench-result.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-result
+          path: bench-result.json
+          if-no-files-found: ignore

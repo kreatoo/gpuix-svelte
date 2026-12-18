@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { Parser, type Node as AcornNode } from 'acorn';
 import { compileModule } from 'svelte/compiler';
 import { compile_source } from './compile-core.ts';
+import { compile_sheet, file_key } from './stylesheet.ts';
 import { RENDERER_MODULE } from './loader-config.ts';
 
 /** The only nodes that carry a module specifier; a string that merely looks like one does not. */
@@ -80,4 +81,26 @@ export function compile_module(path: string, source: string = readFileSync(path,
 	}
 
 	return js.code;
+}
+
+/** Whether a `.css` file is a CSS module, whose classes are renamed and handed to the importer. */
+export const is_css_module = (path: string) => /\.module\.css$/.test(path);
+
+/**
+ * A `.css` file imported from a component or a module, as JS that registers it: a global sheet the renderer matches
+ * against the whole tree, its `:root` variables, and the local files it `@import`s, imported first so they come first in
+ * the cascade, as a browser applies them. A CSS module's renamed classes are its default export, and its other classes
+ * stay as written. `source` is for a loader that has read the file already.
+ */
+export function compile_css(path: string, source: string = readFileSync(path, 'utf8'), renderer_module = RENDERER_MODULE): string {
+	const module = is_css_module(path);
+	const sheet = compile_sheet(source, { path, warn: console.warn, module });
+	const key = file_key(path);
+	let code = '';
+	for (const url of sheet.imports) code += `import ${JSON.stringify(/^[./]/.test(url) ? url : `./${url}`)};\n`;
+	code += `import { define_global_styles as $define_global_styles, define_root_vars as $define_root_vars } from ${JSON.stringify(renderer_module)};\n`;
+	code += `$define_global_styles(${JSON.stringify(key)}, ${JSON.stringify(sheet.rules)});\n`;
+	if (sheet.root.length > 0) code += `$define_root_vars(${JSON.stringify(key)}, ${JSON.stringify(sheet.root)});\n`;
+	code += module ? `export default ${JSON.stringify(sheet.classes ?? {})};\n` : 'export {};\n';
+	return code;
 }

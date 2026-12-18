@@ -1,6 +1,6 @@
 /**
- * A `<style>` block never reaches GPUI as CSS: compile.ts turns its class rules
- * into a sheet the renderer merges on every `class` change, weakest rule first
+ * A `<style>` block never reaches GPUI as CSS: compile.ts turns the CSS Svelte compiled
+ * into a sheet the renderer matches on every change, weakest rule first
  * and inline `style` last. This checks both halves against a real tree.
  */
 
@@ -20,13 +20,13 @@ console.warn = warn;
 
 const refused = warnings.filter((w) => w.includes('has no GPUI equivalent'));
 check('the sheet registers under the scope class', /\$define_styles\("svelte-[a-z0-9]+"/.test(code), true);
-check('a descendant selector is refused at compile time', refused.some((w) => w.includes('`.card .title`')), true);
-check('so is a pseudo-class named like an Object.prototype key', refused.some((w) => w.includes('`.btn:constructor`')), true);
-check('so is a second pseudo-class on one selector', refused.some((w) => w.includes('`.btn:hover:active`')), true);
-check('so is a pseudo-class with no class or tag', refused.some((w) => w.includes('`:hover`')), true);
-check('so is an at-rule other than @media', refused.some((w) => w.includes('`@supports (display: flex)`')), true);
-check('so is a nested rule', refused.some((w) => w.includes('`&:hover { … } (nested)`')), true);
-check('every other selector is accepted', refused.length, 6);
+check('a descendant selector is accepted', refused.some((w) => w.includes('.title')), false);
+check('a pseudo-class named like an Object.prototype key is refused', refused.some((w) => w.includes('`.btn:constructor`')), true);
+check('so is a second GPUI state on one selector', refused.some((w) => w.includes('`.btn:hover:active`')), true);
+check('a lone :hover is accepted, as Svelte scopes it to the component', refused.some((w) => w.includes(': `:hover` has')), false);
+check('an at-rule other than @media is refused', refused.some((w) => w.includes('`@supports (display: flex)`')), true);
+check('a nested rule is accepted', refused.some((w) => w.includes('&:hover')), false);
+check('every other selector is accepted', refused.length, 3);
 check('each refusal names the file', refused.every((w) => w.includes(FIXTURE)), true);
 
 // The appended import must survive the cache-buster pass, and stay unbusted itself.
@@ -35,7 +35,7 @@ check('the sheet registration survives a hot reload', /\$define_styles\("svelte-
 check('the renderer specifier stays stable', busted.includes("'gpuix-svelte/renderer'") && busted.includes('"gpuix-svelte/renderer"'), true);
 check('nothing in the appended code got busted', busted.includes('renderer?v='), false);
 
-// --- runtime half ------------------------------------------------------------
+// --- the renderer ------------------------------------------------------------
 const Styled = (await import('./Styled.svelte')).default;
 mount_headless(Styled);
 
@@ -64,8 +64,8 @@ check('a tag rule leaves other tags alone', pick(element_of('other tag')!.style!
 check('among equal selectors the later rule wins, whatever the class order', element_of('same weight')!.style!.color, 'navy');
 check('a selector list applies to each selector in it', [element_of('first')!.style!.opacity, element_of('second')!.style!.opacity], [0.25, 0.25]);
 check('a dynamic class matches', element_of('dynamic')!.style!.opacity, 0.5);
-// Across the tree, because a combinator compiled by mistake could land on either of its two compounds.
-check('the refused rule never applies', find_all((n) => n.style?.fontSize != null).length, 0);
+// Across the tree, because a combinator matched the wrong way round would land on the ancestor.
+check('the descendant rule applies to the descendant alone', [find_all((n) => n.style?.fontSize != null).length, element_of('nested')!.style!.fontSize], [1, 20]);
 
 // One element each, because any one attribute restyling would pick up all the others already set.
 const changing = () => [
@@ -80,7 +80,8 @@ check('class:on toggling on restyles', element_of('toggle')!.style!.backgroundCo
 check('setting style, hover, active or focus-visible restyles', changing(), [0.75, '#333333', '#444444', '#555555']);
 click_text('toggle');
 check('class:on toggling off restyles', element_of('toggle')!.style!.backgroundColor ?? null, null);
-check('removing them restyles', changing(), [null, null, null, null]);
+// The component's bare `:hover` rule is all that is left for the hover, as in a browser.
+check('removing them restyles, back to what the rules give', changing(), [null, 'pink', null, null]);
 
 click_text('dynamic');
 check('swapping the class string restyles', element_of('dynamic')!.style!.opacity, 1);

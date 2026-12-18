@@ -18,7 +18,7 @@ try {
 }
 
 // After the check, since compile.ts imports svelte/compiler itself.
-const { compile_module, compile_svelte } = await import('./compile.ts');
+const { compile_css, compile_module, compile_svelte } = await import('./compile.ts');
 
 // `compileModule` does not strip types, so a `.svelte.ts` goes through Bun's transpiler first.
 const transpiler = new Bun.Transpiler({ loader: 'ts' });
@@ -42,6 +42,11 @@ export function load_module(args: OnLoadArgs): OnLoadResult {
 	const source = path.endsWith('.ts') ? transpiler.transformSync(readFileSync(path, 'utf8')) : undefined;
 
 	return { contents: compile_module(path, source), loader: 'js' };
+}
+
+/** A `.css` file, imported from a component or a module: the rules it registers, and a CSS module's class names. */
+export function load_css(args: OnLoadArgs): OnLoadResult {
+	return { contents: compile_css(args.path.replace(/\?.*$/, '')), loader: 'js' };
 }
 
 // The ESM loader finds its `.node` through `createRequire(import.meta.url)`, which
@@ -104,11 +109,19 @@ function invalidate_svelte() {
 
 (globalThis as Record<symbol, unknown>)[Symbol.for('gpuix-svelte.invalidate')] = invalidate_svelte;
 
+/** `reload_stylesheet`'s: the one `.css` file evaluates again, and nothing remounts. */
+function invalidate_css(path: string) {
+	delete createRequire(import.meta.url).cache[path];
+}
+
+(globalThis as Record<symbol, unknown>)[Symbol.for('gpuix-svelte.invalidate-css')] = invalidate_css;
+
 plugin({
 	name: 'gpuix-svelte',
 	setup(build) {
 		pin_svelte(build);
 		build.onLoad({ filter: /\.svelte\.[jt]s(\?.*)?$/ }, load_module);
 		build.onLoad({ filter: /\.svelte(\?.*)?$/ }, load_svelte);
+		build.onLoad({ filter: /\.css(\?.*)?$/ }, load_css);
 	}
 });

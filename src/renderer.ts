@@ -22,6 +22,8 @@ import { build_style, declare_vars, define_css_vars, define_sheet_vars, flush_va
 import { media_active, media_changed, type Viewport } from './media.ts';
 import { to_gpui_event, WINDOW_KEY_EVENTS } from './events.ts';
 import { place_layer } from './layers.ts';
+import { define_sheet, get_index, match_rules, NO_MATCH, sheets_version, take_changed_keys, type Entry, type Matched } from './cascade.ts';
+import type { MatchEnv, MatchNode } from './selector.ts';
 import { GPUI_TAGS } from './tags.ts';
 import type {
 	ClassRule,
@@ -35,6 +37,8 @@ import type {
 	NodeKind,
 	RootRule,
 	ShadowNode,
+	SheetRule,
+	StyleRule,
 	WindowKeyType,
 	WindowNative
 } from './types.ts';
@@ -115,7 +119,7 @@ let inheriting_svgs = new Set<ShadowNode>();
 /** Live nodes with a rule under `@media`, restyled when the window's size changes. */
 let media_nodes = new Set<ShadowNode>();
 
-/** Whether `class_rules` met an `@media` rule since `apply_style` last reset it. */
+/** Whether `matched` met an `@media` rule since `apply_style` last reset it. */
 let media_read = false;
 
 type ViewportObserver = (callback: (size: Viewport) => void) => () => void;
@@ -203,9 +207,47 @@ const REPEAT_MS = 1000;
 let escape_down = -Infinity;
 const untold_repeats = () => globalThis.process?.platform === 'linux';
 
-/** scope class -> that component's `<style>` rules, weakest first (see compile.ts). */
-const stylesheets = new Map<string, ClassRule[]>();
-const NO_RULES: readonly ClassRule[] = [];
+const NO_RULES: readonly StyleRule[] = [];
+
+/** `<html>`, which a window has none of: what `:root` and `html` rules match, and the parent of the root element. */
+const HTML_NODE: MatchNode = { kind: 'element', name: 'html', attrs: {}, parent: null, prev: null, next: null, first: null };
+
+/** A node's classes, parsed again only when its `class` changed. */
+function classes_of(el: MatchNode): ReadonlySet<string> {
+	const n = el as ShadowNode;
+	const value = n.attrs.class;
+	if (n.class_src !== value) {
+		n.class_src = value;
+		n.class_set = typeof value === 'string' && value !== '' ? new Set(value.split(/[ \t\n\f\r]+/).filter(Boolean)) : NO_CLASSES;
+	}
+	return n.class_set ?? NO_CLASSES;
+}
+const NO_CLASSES: ReadonlySet<string> = new Set();
+
+/** What selectors match against: the focused element, the root element (`body`) and `<html>` above it. */
+const env: MatchEnv = { focused: null, root: null, html: HTML_NODE, classes: classes_of };
+
+/** The style `create_root` gave the root element, under whatever `html`, `:root` and `body` rules add. */
+let root_base: GpuiStyle | null = null;
+
+/** The sheets as the live tree was last styled against, so a new or reloaded sheet restyles it once. */
+let styled_version = -1;
+
+/** For tests and the benchmark: elements styled, and how many of those an invalidation asked for. */
+const counters = { restyles: 0, invalidated: 0, commits: 0 };
+export const style_counters = () => ({ ...counters });
+/** For tests: every element's last style, as shipped, once `inspect_styles(true)` has run. */
+let style_log: WeakMap<ShadowNode, GpuiStyle> | null = null;
+export function inspect_styles(on: boolean) {
+	style_log = on ? new WeakMap() : null;
+}
+export const style_of = (n: ShadowNode): GpuiStyle | null => style_log?.get(n) ?? null;
+
+export function reset_style_counters() {
+	counters.restyles = 0;
+	counters.invalidated = 0;
+	counters.commits = 0;
+}
 
 /**
  * file -> its `:root` rules, files in the order they first evaluated, which is where a browser's cascade keeps a sheet.
@@ -271,6 +313,8 @@ function node(kind: NodeKind, name: string, data: string): ShadowNode {
 		vars: null,
 		uses_vars: false,
 		uses_media: false,
+		class_src: undefined,
+		class_set: null,
 		own_color: undefined,
 		live: false,
 		attached: false,
@@ -376,31 +420,16 @@ function map_tag(name: string) {
 	return 'div';
 }
 
-/**
- * The scope class the compiler stamps on every matched element doubles as the
- * sheet's key, so an element without one never pays for a lookup.
- */
-function class_rules(el: ShadowNode): readonly ClassRule[] {
-	const value = el.attrs.class;
-	if (typeof value !== 'string' || value === '') return NO_RULES;
+const media_ok = (media: string[]) => {
+	// Whether or not it holds now, the element depends on the window's size from here on.
+	media_read = true;
+	return media_active(media, current_viewport());
+};
 
-	const names = value.split(/\s+/);
-	let matched: ClassRule[] | null = null;
-	for (const name of names) {
-		const sheet = stylesheets.get(name);
-		if (!sheet) continue;
-		for (const rule of sheet) {
-			if (rule.tag !== null && rule.tag !== el.name) continue;
-			if (!rule.classes.every((c) => names.includes(c))) continue;
-			if (rule.media) {
-				// Whether or not it holds now, the element depends on the window's size from here on.
-				media_read = true;
-				if (!media_active(rule.media, current_viewport())) continue;
-			}
-			(matched ??= []).push(rule);
-		}
-	}
-	return matched ?? NO_RULES;
+/** The rules that match `el`, in cascade order; the root element takes the `html` and `:root` rules under its own. */
+function matched(el: ShadowNode): Matched {
+	if (sheets_version() === 0 && el !== root_node) return NO_MATCH;
+	return match_rules(el, env, media_ok, el === root_node);
 }
 
 /** The size the first `@media` rule starts observing; the observer's first report is synchronous. */
@@ -485,13 +514,260 @@ function shielded(el: ShadowNode, style: GpuiStyle) {
 function inherit_color(el: ShadowNode, style: GpuiStyle) {
 	for (let p = el.parent; p; p = p.parent) {
 		if (p.kind !== 'element') continue;
-		const color = build_style(p.attrs, class_rules(p), p).color;
+		const m = matched(p);
+		const color = build_style(p.attrs, p === root_node ? [{ pseudo: null, style: root_base ?? {} }, ...m.rules] : m.rules, p, m.important).color;
 		if (used_css_vars()) el.uses_vars = true;
 		if (color !== undefined) {
 			style.color = color;
 			return;
 		}
 	}
+}
+
+/** What GPUI can focus: a text field, a button, anything with a tab stop. */
+const focusable = (n: ShadowNode) => TEXT_INPUTS.has(n.name) || n.name === 'button' || 'tabindex' in n.attrs || 'tabIndex' in n.attrs;
+
+/** Some rule reads `:focus` or `:focus-within`, so what GPUI can focus reports focus and blur. */
+const focus_tracked = () => get_index().focus;
+
+/** Asks every live focusable for focus and blur, once a rule that reads them loads after the tree is up. */
+function track_focus() {
+	if (!focus_tracked()) return;
+	for (const n of by_id.values()) {
+		if (n.kind !== 'element' || !focusable(n) || TEXT_INPUTS.has(n.name)) continue;
+		for (const type of ['focus', 'blur']) if (!n.listeners.has(type)) emit(['setEventListener', n.nativeId!, type, true]);
+	}
+}
+
+/** GPUI moved focus: `:focus` on the two elements and `:focus-within` on their ancestors read it. */
+function focus_moved(target: ShadowNode, gained: boolean) {
+	const before = env.focused as ShadowNode | null;
+	if (gained) env.focused = target;
+	else if (env.focused === target) env.focused = null;
+	if (env.focused === before) return;
+	if (before) invalidate(before, ['focus'], true);
+	if (env.focused) invalidate(env.focused as ShadowNode, ['focus'], true);
+}
+
+/** Restyles the element at the next commit, once however many changes asked for it. */
+function restyle_later(n: ShadowNode) {
+	if (n.nativeId === null || !n.live || n.kind !== 'element') return;
+	if (!stale.has(n)) counters.invalidated++;
+	stale.add(n);
+	mark_dirty();
+}
+
+/** Index keys (`*`, `html`, `.class`, `#id`, a tag), sorted by kind so an element is checked against them by its own few names. */
+interface KeySet {
+	any: boolean;
+	html: boolean;
+	classes: Set<string>;
+	ids: Set<string>;
+	tags: Set<string>;
+}
+
+function key_set(keys: Iterable<string>): KeySet {
+	const set: KeySet = { any: false, html: false, classes: new Set(), ids: new Set(), tags: new Set() };
+	for (const key of keys) {
+		if (key === '*') set.any = true;
+		else if (key === 'html') set.html = true;
+		else if (key[0] === '.') set.classes.add(key.slice(1));
+		else if (key[0] === '#') set.ids.add(key.slice(1));
+		else set.tags.add(key);
+	}
+	return set;
+}
+
+/** Whether `n` is in a bucket one of these index keys names, which every rule that can match it sits in. */
+function has_any_key(n: ShadowNode, keys: KeySet): boolean {
+	if (keys.any) return true;
+	if (n === root_node && keys.html) return true;
+	if (keys.tags.size > 0 && keys.tags.has(n === root_node ? 'body' : n.name.toLowerCase())) return true;
+	if (keys.ids.size > 0 && typeof n.attrs.id === 'string' && keys.ids.has(n.attrs.id)) return true;
+	if (keys.classes.size > 0) for (const c of classes_of(n)) if (keys.classes.has(c)) return true;
+	return false;
+}
+
+const element_parent = (n: ShadowNode) => (n.parent !== null && n.parent.kind === 'element' ? n.parent : null);
+
+function prev_sibling_element(n: ShadowNode) {
+	for (let s = n.prev; s; s = s.prev) if (s.kind === 'element') return s;
+	return null;
+}
+
+function next_sibling_element(n: ShadowNode) {
+	for (let s = n.next; s; s = s.next) if (s.kind === 'element') return s;
+	return null;
+}
+
+function each_child_element(n: ShadowNode, visit: (c: ShadowNode) => void) {
+	for (let c = n.first; c; c = c.next) if (c.kind === 'element') visit(c);
+}
+
+function each_descendant(n: ShadowNode, visit: (c: ShadowNode) => void) {
+	for (let c = n.first; c; c = c.next) {
+		if (c.kind !== 'element') continue;
+		visit(c);
+		each_descendant(c, visit);
+	}
+}
+
+/** Visits what `path` (steps as `selector.ts` names them) reaches from `n`, the subjects of the rules that depend on `n` there. */
+function walk(n: ShadowNode, path: string, at: number, visit: (n: ShadowNode) => void) {
+	if (at === path.length) {
+		visit(n);
+		return;
+	}
+	const next = (m: ShadowNode) => walk(m, path, at + 1, visit);
+	switch (path[at]) {
+		case 'd':
+			each_descendant(n, next);
+			break;
+		case 'c':
+			each_child_element(n, next);
+			break;
+		case 'x': {
+			const s = next_sibling_element(n);
+			if (s) next(s);
+			break;
+		}
+		case 'n':
+			for (let s = next_sibling_element(n); s; s = next_sibling_element(s)) next(s);
+			break;
+		case 'y': {
+			const s = prev_sibling_element(n);
+			if (s) next(s);
+			break;
+		}
+		case 'b':
+			for (let s = prev_sibling_element(n); s; s = prev_sibling_element(s)) next(s);
+			break;
+		case 'p': {
+			const parent = element_parent(n);
+			if (parent) next(parent);
+			break;
+		}
+		case 's':
+			next(n);
+		// falls through
+		case 'a':
+			for (let a = element_parent(n); a; a = element_parent(a)) next(a);
+			break;
+	}
+}
+
+/**
+ * Something about `el` that selectors read changed (`keys`, as `selector.ts` names them): restyles each element that
+ * a rule depending on it there can now match differently, and nothing else. `changed` says `el` itself is what changed
+ * (an attribute), so a rule on it restyles it whatever it is keyed by, its keys being what moved.
+ */
+function invalidate(el: ShadowNode, keys: Iterable<string>, changed = false) {
+	if (root_node === null) return;
+	const deps = get_index().deps;
+	if (deps.size === 0) return;
+	// path -> the index keys of the rules there, so each path is walked once however many keys reach it.
+	const paths = new Map<string, Set<string>>();
+	for (const key of keys) {
+		const found = deps.get(key);
+		if (!found) continue;
+		for (const [path, rule_keys] of found) {
+			const into = paths.get(path);
+			if (into) for (const k of rule_keys) into.add(k);
+			else paths.set(path, new Set(rule_keys));
+		}
+	}
+	for (const [path, rule_keys] of paths) {
+		if (path === '' && changed) {
+			restyle_later(el);
+			continue;
+		}
+		const keys = key_set(rule_keys);
+		walk(el, path, 0, (n) => {
+			if (!stale.has(n) && has_any_key(n, keys)) restyle_later(n);
+		});
+	}
+}
+
+/** The keys an attribute change touches: the attribute, and for `class` and `id` what each one named before and after. */
+function attr_keys(name: string, before: unknown, after: unknown): string[] {
+	const attr = name.toLowerCase();
+	const keys = [`a:${attr}`];
+	if (attr === 'class') {
+		const split = (v: unknown) => new Set(typeof v === 'string' ? v.split(/[ \t\n\f\r]+/).filter(Boolean) : []);
+		const was = split(before);
+		const now = split(after);
+		for (const c of was) if (!now.has(c)) keys.push(`c:${c}`);
+		for (const c of now) if (!was.has(c)) keys.push(`c:${c}`);
+	} else if (attr === 'id') {
+		if (typeof before === 'string') keys.push(`i:${before}`);
+		if (typeof after === 'string') keys.push(`i:${after}`);
+	}
+	return keys;
+}
+
+/** The keys an element is matched by, for what its arrival or departure changes around it. */
+function element_keys(el: ShadowNode): string[] {
+	const keys = ['*', `t:${el === root_node ? 'body' : el.name.toLowerCase()}`];
+	for (const c of classes_of(el)) keys.push(`c:${c}`);
+	for (const name in el.attrs) keys.push(`a:${name.toLowerCase()}`);
+	if (typeof el.attrs.id === 'string') keys.push(`i:${el.attrs.id}`);
+	return keys;
+}
+
+/** Only the steps that leave `n`'s own subtree: what it holds is styled by its own materialize, or by the move that carries it. */
+function invalidate_outward(el: ShadowNode, keys: Iterable<string>) {
+	const deps = get_index().deps;
+	const outward = new Map<string, Set<string>>();
+	for (const key of keys) {
+		const found = deps.get(key);
+		if (!found) continue;
+		for (const [path, rule_keys] of found) {
+			if (path === '' || path[0] === 'd' || path[0] === 'c') continue;
+			const into = outward.get(path);
+			if (into) for (const k of rule_keys) into.add(k);
+			else outward.set(path, new Set(rule_keys));
+		}
+	}
+	for (const [path, rule_keys] of outward) {
+		const keys = key_set(rule_keys);
+		walk(el, path, 0, (n) => {
+			if (n !== el && !stale.has(n) && has_any_key(n, keys)) restyle_later(n);
+		});
+	}
+}
+
+/**
+ * `n` arrived under its parent, or is about to leave it: what reads `n` from beside or above it, which element comes
+ * first, last or right before another there, and whether the parent is empty may all change. Called before `n`
+ * leaves and after it arrives, so the siblings it had and the ones it has are both seen.
+ */
+function invalidate_around(n: ShadowNode) {
+	if (root_node === null || n.kind === 'comment' || n.kind === 'fragment') return;
+	const parent = n.parent;
+	if (n.kind === 'text') {
+		if (parent && parent.kind === 'element') invalidate(parent, ['empty']);
+		return;
+	}
+	if (get_index().deps.size === 0) return;
+	invalidate_outward(n, element_keys(n));
+	const before = prev_sibling_element(n);
+	const after = next_sibling_element(n);
+	// The element after `n` has a different one right before it, and the one before has a different one after it.
+	if (after) invalidate(after, before === null ? ['adj', 'first', 'nth'] : ['adj', 'nth']);
+	if (before) invalidate(before, after === null ? ['adjn', 'last', 'nth'] : ['adjn', 'nth']);
+	// An `:nth-child()` counts every sibling, and one arriving or leaving moves the count of each after it, and the `-last-` count of each before.
+	if (get_index().deps.has('nth')) {
+		for (let s = after && next_sibling_element(after); s; s = next_sibling_element(s)) invalidate(s, ['nth']);
+		for (let s = before && prev_sibling_element(before); s; s = prev_sibling_element(s)) invalidate(s, ['nth']);
+	}
+	if (parent && parent.kind === 'element') invalidate(parent, ['empty']);
+}
+
+/** A subtree moved under another parent: whatever its elements match through their ancestors may differ now. */
+function restyle_tree(n: ShadowNode) {
+	if (n.kind !== 'element') return;
+	restyle_later(n);
+	each_descendant(n, restyle_later);
 }
 
 /**
@@ -513,10 +789,12 @@ function apply_style(el: ShadowNode) {
 	}
 	if (el.nativeId === null) return;
 	stale.delete(el);
+	counters.restyles++;
 	media_read = false;
-	const rules = class_rules(el);
+	const m = matched(el);
+	const rules = el === root_node ? [{ pseudo: null, style: root_base ?? {} } as StyleRule, ...m.rules] : m.rules;
 	if (declare_vars(el, rules)) for (let c = el.first; c; c = c.next) restyle_readers(c);
-	const style = build_style(el.attrs, rules, el);
+	const style = build_style(el.attrs, rules, el, m.important);
 	el.uses_vars = used_css_vars();
 
 	if (style.pointerEvents === undefined && shielded(el, style)) style.pointerEvents = 'none';
@@ -545,7 +823,78 @@ function apply_style(el: ShadowNode) {
 		}
 	}
 
+	style_log?.set(el, style);
 	emit(['setStyle', el.nativeId, style]);
+
+	if (m.before.length > 0 || m.after.length > 0 || generated.has(el)) {
+		draw_generated(el, 'before', m.before);
+		draw_generated(el, 'after', m.after);
+	}
+}
+
+/** A `::before` or `::after` drawn as a native node of its element's: text, or a bare box for `content: ""`. */
+interface Generated {
+	/** The element's native id it was made under, so one destroyed with its element is never reused. */
+	owner: number;
+	id: number;
+	box: boolean;
+	text: string;
+}
+const generated = new WeakMap<ShadowNode, { before?: Generated; after?: Generated }>();
+/** What draws its own content, and so has no `::before` or `::after`, as in a browser. */
+const NO_GENERATED = new Set(['input', 'textarea', 'img', 'svg', 'code', 'diff', 'markdown', 'virtual-list']);
+
+function generated_of(el: ShadowNode, which: 'before' | 'after'): Generated | undefined {
+	const g = generated.get(el)?.[which];
+	return g && g.owner === el.nativeId ? g : undefined;
+}
+
+const attr_text = (value: unknown) => (value == null || value === false ? '' : value === true ? '' : String(value));
+
+/** For tests: the native id of an element's `::before` or `::after`, if it draws one. */
+export const generated_id = (el: ShadowNode, which: 'before' | 'after') => generated_of(el, which)?.id ?? null;
+
+function draw_generated(el: ShadowNode, which: 'before' | 'after', entries: Entry[]) {
+	const owner = el.nativeId!;
+	let existing = generated_of(el, which);
+	const normal: StyleRule[] = [];
+	const important: StyleRule[] = [];
+	let content: SheetRule['content'] = undefined;
+	if (!NO_GENERATED.has(el.name)) {
+		for (const { rule } of entries) {
+			(rule.important ? important : normal).push(rule);
+			if (!rule.important && rule.content !== undefined) content = rule.content;
+		}
+	}
+	if (content == null) {
+		if (existing) {
+			emit(['destroyElement', existing.id]);
+			delete generated.get(el)![which];
+		}
+		return;
+	}
+	const text = content.map((part) => (typeof part === 'string' ? part : attr_text(el.attrs[part.attr]))).join('');
+	const box = text === '';
+	if (existing && existing.box !== box) {
+		emit(['destroyElement', existing.id]);
+		existing = undefined;
+	}
+	if (!existing) {
+		existing = { owner, id: ++next_id, box, text: '' };
+		emit(['createElement', existing.id, box ? 'div' : 'text']);
+		const first = which === 'before' ? first_native_from(el.first) : null;
+		const after = which === 'before' ? (generated_of(el, 'after') ?? null) : null;
+		const anchor = first?.nativeId ?? after?.id ?? null;
+		emit(anchor === null ? ['appendChild', owner, existing.id] : ['insertBefore', owner, existing.id, anchor]);
+		let slots = generated.get(el);
+		if (!slots || Object.values(slots).every((g) => g.owner !== owner)) generated.set(el, (slots = {}));
+		slots[which] = existing;
+	}
+	if (!box && existing.text !== text) {
+		emit(['setText', existing.id, text]);
+		existing.text = text;
+	}
+	emit(['setStyle', existing.id, build_style({}, normal, el, important)]);
 }
 
 function unbox(el: ShadowNode) {
@@ -635,6 +984,12 @@ const rewrap_beside = (prev: ShadowNode | null, next: ShadowNode | null) => {
 	rewrap(real_sibling(next, 'next'));
 };
 
+/** An element with no attributes still takes a rule keyed by its tag or by none, as a global sheet's are. */
+function bare_rules(n: ShadowNode) {
+	const idx = get_index();
+	return n === root_node || idx.any.length > 0 || idx.tags.has(n.name.toLowerCase());
+}
+
 /** Idempotent. */
 function materialize(n: ShadowNode) {
 	if (n.kind === 'comment' || n.kind === 'fragment') return;
@@ -664,7 +1019,7 @@ function materialize(n: ShadowNode) {
 		by_id.set(n.nativeId, n);
 		emit(['createElement', n.nativeId, map_tag(n.name)]);
 
-		if (Object.keys(n.attrs).length > 0 || hitbox_root(n) !== null) apply_style(n);
+		if (Object.keys(n.attrs).length > 0 || hitbox_root(n) !== null || bare_rules(n)) apply_style(n);
 		for (const key of Object.keys(n.attrs)) {
 			if (STYLE_ATTRS.has(key) || RENDERER_ATTRS.has(key)) continue;
 			apply_prop(n, key, n.attrs[key]);
@@ -673,7 +1028,7 @@ function materialize(n: ShadowNode) {
 		for (const type of n.listeners.keys()) {
 			emit(['setEventListener', n.nativeId, type, true]);
 		}
-		if (TEXT_INPUTS.has(n.name)) {
+		if (TEXT_INPUTS.has(n.name) || (focus_tracked() && focusable(n))) {
 			for (const type of ['focus', 'blur']) {
 				if (!n.listeners.has(type)) emit(['setEventListener', n.nativeId, type, true]);
 			}
@@ -706,12 +1061,8 @@ function attach(n: ShadowNode) {
 	const np = native_parent_of(n.parent);
 	if (np === null || np.nativeId === null) return;
 
-	const before = first_native_after(n);
-	emit(
-		before
-			? ['insertBefore', np.nativeId, n.nativeId, before.nativeId!]
-			: ['appendChild', np.nativeId, n.nativeId]
-	);
+	const before = first_native_after(n)?.nativeId ?? generated_of(np, 'after')?.id ?? null;
+	emit(before !== null ? ['insertBefore', np.nativeId, n.nativeId, before] : ['appendChild', np.nativeId, n.nativeId]);
 	n.attached = true;
 }
 
@@ -766,9 +1117,12 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 
 		// Keep the raw string: Svelte reads `style` back (a style prop's wrapper
 		// builds on it), so it must round-trip byte for byte.
+		const before = el.attrs[key];
 		el.attrs[key] = value;
+		if (el.live && key !== 'style') invalidate(el, attr_keys(key, before, value), true);
 
-		if (STYLE_ATTRS.has(key)) apply_style(el);
+		// A live element's class change restyles through the rules that name the class, at the next commit.
+		if (STYLE_ATTRS.has(key) && !(key === 'class' && el.live && root_node !== null)) apply_style(el);
 		else if (key === 'portal') reparent(el);
 		else if (RENDERER_ATTRS.has(key)) restyle_subtree(el);
 		else {
@@ -780,9 +1134,11 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 
 	removeAttribute(el, name) {
 		if (!(name in el.attrs)) return;
+		const before = el.attrs[name];
 		delete el.attrs[name];
+		if (el.live && name !== 'style') invalidate(el, attr_keys(name, before, undefined), true);
 
-		if (STYLE_ATTRS.has(name)) apply_style(el);
+		if (STYLE_ATTRS.has(name) && !(name === 'class' && el.live && root_node !== null)) apply_style(el);
 		else if (name === 'portal') reparent(el);
 		else if (RENDERER_ATTRS.has(name)) restyle_subtree(el);
 		else {
@@ -796,6 +1152,7 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 
 	// Svelte hands this only text nodes, but `renderer` is public and one type covers every kind, so an element keeps its native node.
 	setText(n, text) {
+		if (n.live && n.kind === 'text' && (n.data === '') !== (text === '') && n.parent?.kind === 'element') invalidate(n.parent, ['empty']);
 		n.data = text;
 
 		if (n.nativeId !== null) {
@@ -838,15 +1195,23 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 		}
 
 		const [left, right, was_live, from] = [n.prev, n.next, n.live, n.parent];
+		if (was_live) invalidate_around(n);
 		if (n.parent) unlink(n); // insert doubles as move
 		link(parent, n, anchor);
 
 		set_live(n, parent.live === true);
 
 		if (n.live) {
+			invalidate_around(n);
 			pending_destroy.delete(n); // resurrected before the next commit
 			// Before `materialize`: the native nodes it kept have styles resolved against the variables of the ancestors it had, and the ones made now read the new.
-			if (from !== parent && (n.nativeId !== null || is_boxless(n))) restyle_readers(n);
+			if (from !== parent && (n.nativeId !== null || is_boxless(n))) {
+				restyle_readers(n);
+				restyle_tree(n);
+			} else if (n.nativeId !== null) {
+				// A move within its parent changes only what `n` and what it holds read of its place among siblings.
+				invalidate(n, ['adj', 'adjn', 'first', 'last', 'nth']);
+			}
 			materialize(n);
 			attach(n); // GPUI reparents on insertBefore/appendChild
 			attach_portals();
@@ -867,6 +1232,7 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 		if (n.parent === null) return;
 
 		const [left, right, was_live] = [n.prev, n.next, n.live];
+		if (was_live) invalidate_around(n);
 		unlink(n);
 		// Never destroy here: Svelte removes and re-inserts the same node in
 		// consecutive statements (see `each.js`'s controlled-anchor reset).
@@ -909,7 +1275,8 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 			target.listeners.delete(event);
 			// A text field keeps reporting focus and blur: `focused_input` depends on it.
 			const tracked =
-				(TEXT_INPUTS.has(target.name) && (event === 'focus' || event === 'blur')) || (target.name === 'button' && event === 'keyDown');
+				((TEXT_INPUTS.has(target.name) || (focus_tracked() && focusable(target))) && (event === 'focus' || event === 'blur')) ||
+				(target.name === 'button' && event === 'keyDown');
 			if (target.nativeId !== null) {
 				if (!tracked) emit(['setEventListener', target.nativeId, event, false]);
 				if (hitbox_root(target) !== null) apply_style(target);
@@ -921,8 +1288,59 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 export default renderer;
 
 /** Runs at import time, from the call compile.ts appends to every component with a `<style>`. */
-export function define_styles(scope: string, rules: ClassRule[]) {
-	stylesheets.set(scope, rules);
+export function define_styles(scope: string, rules: Array<ClassRule | SheetRule>) {
+	define_sheet(scope, rules, false);
+	sheets_changed();
+}
+
+/**
+ * Runs at import time too, from a `.css` module: a global sheet, which applies to the whole tree and comes before
+ * every component's in the cascade, in the order the sheets first loaded. A reload defines it again in its place.
+ */
+export function define_global_styles(file: string, rules: SheetRule[]) {
+	define_sheet(file, rules, true);
+	sheets_changed();
+}
+
+/**
+ * Sets an attribute (`class` too) on the `<html>` a window has none of, so `html[data-theme='dark'] .x`,
+ * `:root.dark { --surface: ... }` and the like match as they do once an app sets one on `document.documentElement`.
+ * `null` removes it. What a rule reads it for restyles at the next commit.
+ */
+export function set_html_attribute(name: string, value: string | null) {
+	const attrs = HTML_NODE.attrs;
+	const before = attrs[name];
+	if (value === null) {
+		if (!(name in attrs)) return;
+		delete attrs[name];
+	} else {
+		if (before === value) return;
+		attrs[name] = value;
+	}
+	if (root_node === null) return;
+	const deps = get_index().deps;
+	const root = root_node;
+	for (const key of attr_keys(name, before, value ?? undefined)) {
+		for (const [path, rule_keys] of deps.get(key) ?? []) {
+			const keys = key_set(rule_keys);
+			const visit = (n: ShadowNode) => {
+				if (!stale.has(n) && has_any_key(n, keys)) restyle_later(n);
+			};
+			// `<html>` holds the root element and nothing else: its rules style that element, and a step down lands on it.
+			if (path === '') visit(root);
+			else if (path[0] === 'c') walk(root, path, 1, visit);
+			else if (path[0] === 'd') {
+				walk(root, path, 1, visit);
+				walk(root, path, 0, visit);
+			}
+		}
+	}
+}
+
+/** A sheet that arrives once the tree is up (a lazy import, a reload) restyles what is live at the next commit. */
+function sheets_changed() {
+	if (root_node !== null) mark_dirty();
+	track_focus();
 }
 
 /** At import time too, as a browser has a sheet's variables once the sheet loads; `hot` is a file `render_hot` evaluates again on every reload. */
@@ -984,6 +1402,10 @@ export function set_native(instance: NativeSink) {
 	stale = new Set();
 	focused_input = null;
 	root_node = null;
+	root_base = null;
+	env.root = null;
+	env.focused = null;
+	styled_version = -1;
 	portals = new Set();
 	pending_portals = [];
 	after_commit = [];
@@ -1103,9 +1525,14 @@ export function create_root(
 	root.attached = true;
 	by_id.set(root.nativeId, root);
 	root_node = root;
+	root_base = style;
+	env.root = root;
+	styled_version = sheets_version();
+	take_changed_keys();
 
 	emit(['createElement', root.nativeId, 'div']);
-	emit(['setStyle', root.nativeId, style]);
+	// `html`, `:root` and `body` rules style the root element, over the style it starts with.
+	apply_style(root);
 	emit(['setRoot', root.nativeId]);
 	if (keyboard_focus_dim !== null) set_keyboard_focus_dim(keyboard_focus_dim);
 
@@ -1132,6 +1559,17 @@ function retire(n: ShadowNode) {
 
 /** Ships the whole frame's mutations as one call across the FFI boundary. */
 export function commit() {
+	counters.commits++;
+	if (styled_version !== sheets_version() && !remounting && root_node !== null) {
+		styled_version = sheets_version();
+		track_focus();
+		// A sheet loaded or reloaded: what its rules match, before or after, can be anywhere in the tree, and nothing else changed.
+		const keys = key_set(take_changed_keys());
+		for (const n of by_id.values()) {
+			if (n.kind !== 'element' || !n.live) continue;
+			if (has_any_key(n, keys)) apply_style(n);
+		}
+	}
 	if (vars_moved && !remounting) {
 		vars_moved = false;
 		// Not what left the tree, which is destroyed below: after a hot reload that is the old tree, and it would be reported for every variable the edit removed.
@@ -1256,6 +1694,8 @@ export function with_native_id(node: { nativeId?: number | null } | null | undef
 export function dispatch(payload: EventPayload) {
 	const target = by_id.get(payload.elementId);
 	if (!target) return;
+
+	if (payload.eventType === 'focus' || payload.eventType === 'blur') focus_moved(target, payload.eventType === 'focus');
 
 	if (TEXT_INPUTS.has(target.name)) {
 		if (payload.eventType === 'focus') focused_input = target;

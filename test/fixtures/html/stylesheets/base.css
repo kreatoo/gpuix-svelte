@@ -1,0 +1,24 @@
+@import './tokens.css';
+
+body {
+	color: #313131;
+}
+.g-title {
+	color: #323232;
+}
+.g-accent {
+	color: var(--accent);
+}
+.g-list > .g-item:first-child {
+	color: #333333;
+}
+/* As specific as the component's scoped `.tie`, and loaded before it, so the component's wins. */
+.tie.tie-b {
+	color: #ff0000;
+}
+.g-important {
+	color: #343434 !important;
+}
+html[data-theme='dark'] .g-title {
+	color: #3a3a3a;
+}

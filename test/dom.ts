@@ -102,6 +102,10 @@ dom.set_css_vars({ surface: '#fff', '--gap': 8 });
 check('set_css_vars writes custom properties on :root', [css_var('surface'), css_var('gap')], ['#fff', '8']);
 dom.set_css_vars({ surface: null });
 check('null removes one and leaves the rest', [css_var('surface'), css_var('gap')], ['', '8']);
+dom.set_html_attribute('data-theme', 'dark');
+check('set_html_attribute sets an attribute on <html>', document.documentElement.getAttribute('data-theme'), 'dark');
+dom.set_html_attribute('data-theme', null);
+check('and null removes it', document.documentElement.hasAttribute('data-theme'), false);
 
 const keys: Array<{ key?: string; cmd?: boolean; alt?: boolean; editing: boolean }> = [];
 const off = dom.on_window_key('keydown', (e) => {
@@ -563,4 +567,4 @@ unmount(rtl as never);
 rtl_host.remove();
 
 rmSync(tmp, { recursive: true, force: true });
-finish('dom', 98);
+finish('dom', 100);

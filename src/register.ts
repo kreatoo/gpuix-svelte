@@ -16,7 +16,7 @@ try {
 }
 
 // After the check, since compile.ts imports svelte/compiler itself.
-const { compile_module, compile_svelte } = await import('./compile.ts');
+const { compile_css, compile_module, compile_svelte } = await import('./compile.ts');
 
 const decode = (source: string | ArrayBuffer | NodeJS.TypedArray) =>
 	typeof source === 'string' ? source : new TextDecoder().decode(source);
@@ -44,6 +44,13 @@ registerHooks({
 				if (loaded.format === 'module-typescript') source = stripTypeScriptTypes(source);
 			}
 			return { format: 'module', shortCircuit: true, source: compile_module(path, source) };
+		}
+
+		// A stylesheet becomes the rules the renderer matches; `reload_stylesheet` reaches it again with a `?v=N`.
+		if (/^file:.*\.css(\?|$)/.test(url)) {
+			const file = new URL(url);
+			file.search = '';
+			return { format: 'module', shortCircuit: true, source: compile_css(fileURLToPath(file)) };
 		}
 
 		if (!/\.svelte(\?|$)/.test(url)) return nextLoad(url, context);

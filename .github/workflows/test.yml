@@ -109,6 +109,13 @@ jobs:
       - run: npm run bun:test:docs
       - run: npm run test:compile
       - run: npm run bun:test:compile
+      - run: npm run test:invalidation
+      - run: npm run bun:test:invalidation
+      # ubuntu-latest has Google Chrome, so the browser half of the selector fixtures runs here as well as on macOS.
+      - run: npm run test:selectors
+      - run: npm run bun:test:selectors
+      - run: npm run test:stylesheets
+      - run: npm run bun:test:stylesheets
       - run: npm run test:preprocess
       - run: npm run bun:test:preprocess
       - run: npm run test:fonts

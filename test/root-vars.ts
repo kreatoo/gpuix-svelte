@@ -14,6 +14,7 @@ import { compile_svelte } from '../src/compile.ts';
 import { compile_source } from '../src/compile-core.ts';
 import { import_fresh } from '../src/hot.ts';
 import { mount_headless, find_test_id, settle, wait, check, finish } from 'gpuix-svelte/test';
+import { readable } from './readable-sheet.ts';
 
 const FIXTURE = fileURLToPath(new URL('./RootVars.svelte', import.meta.url));
 
@@ -29,6 +30,7 @@ const undefined_vars = (warnings: string[]) => warnings.filter((w) => w.includes
 const compile_warnings = capture();
 const code = compile_svelte(FIXTURE);
 console.warn = warn;
+const sheet = readable(code);
 
 check('a :root rule registers its variables by file, named without the --', /\$define_root_vars\("[a-z0-9]+", \[\{"vars":\{"surface":"#101010","pad":"4px 8px",/.test(code), true);
 check('!important is kept apart from the value', code.includes('"important":{"locked":"#0000aa"}'), true);
@@ -36,13 +38,13 @@ check(':global(:root) and a :root in a selector list declare too', [code.include
 check('a :root rule under @media carries its query', code.includes('{"vars":{"gap":"4px"},"media":["(max-width: 599px)"]}'), true);
 
 const refused = compile_warnings.filter((w) => w.includes('has no GPUI equivalent'));
-check('a property that is no variable is refused in :root', refused.some((w) => w.includes('`:root { color }`')), true);
-check('so is a :root with anything attached, naming set_css_vars()', refused.some((w) => w.includes('`:root.dark`') && w.includes('set_css_vars()')), true);
-check('a variable on a class is that element\'s, and stays in its rule', [refused.some((w) => w.includes('.scoped')), code.includes('"css":"margin: var(--local, 7px); opacity: 0.5","vars":{"local":"2px"}')], [false, true]);
+check('a property in :root styles the window\'s root element, as `<html>` would be', [refused.some((w) => w.includes('`:root { color }`')), sheet.includes('"sel":":root","pseudo":null,"style":{"color":"red"}}')], [false, true]);
+check('a :root with a class is a rule like any other, matching once set_html_attribute() gives <html> the class', [refused.some((w) => w.includes('`:root.dark`')), sheet.includes('"sel":".dark:root","pseudo":null,"style":{},"vars":{"surface":"#ffffff"}')], [false, true]);
+check('a variable on a class is that element\'s, and stays in its rule', [refused.some((w) => w.includes('.scoped')), sheet.includes('"css":"margin: var(--local, 7px); opacity: 0.5","vars":{"local":"2px"}')], [false, true]);
 check('and a query a window cannot answer, as around any rule', refused.some((w) => w.includes('`@media (prefers-color-scheme: dark)`')), true);
-check('nothing else was, and each refusal names the file', [refused.length, refused.every((w) => w.includes(FIXTURE))], [3, true]);
-check('a refused rule ships nowhere', [code.includes('#ffffff'), code.includes('#eeeeee')], [false, false]);
-check('the class half of a selector list declares for the class, beside the rule that reads it', [code.includes('"classes":["listed"],"tag":null,"pseudo":null,"style":{},"vars":{"listed":"3px"}'), code.includes('"classes":["listed"],"tag":null,"pseudo":null,"css":"border-width: var(--listed)"')], [true, true]);
+check('nothing else was, and each refusal names the file', [refused.length, refused.every((w) => w.includes(FIXTURE))], [1, true]);
+check('a refused rule ships nowhere', code.includes('#eeeeee'), false);
+check('the class half of a selector list declares for the class, beside the rule that reads it', [sheet.includes('"sel":".listed","pseudo":null,"style":{},"vars":{"listed":"3px"}'), sheet.includes('"sel":".listed","pseudo":null,"css":"border-width: var(--listed)"')], [true, true]);
 
 const call = (source: string, path = 'App.svelte', hot = false) => /\$define_root_vars\((".*)\);/.exec(compile_source(source, path, 'gpuix-svelte/renderer', () => {}, hot))?.[1] ?? null;
 const RED = '<div>x</div><style>:root { --a: red; }</style>';

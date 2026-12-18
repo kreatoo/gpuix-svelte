@@ -26,7 +26,7 @@ const out = join(root, 'dist/web');
 const page = join(example, 'index.html');
 
 // Imported after the guard: a static import would hoist `bun` above it.
-const { load_module, load_svelte, resolve_svelte } = await import('../src/plugin.ts');
+const { load_css, load_module, load_svelte, resolve_svelte } = await import('../src/plugin.ts');
 
 // `Bun.build` ignores the plugin bunfig.toml preloads, and a `.svelte` import with
 // no plugin silently becomes a file asset, so count what actually went through it.
@@ -36,6 +36,7 @@ const svelte_plugin: BunPlugin = {
 	setup(build) {
 		build.onResolve({ filter: /^svelte(\/|$)/ }, resolve_svelte(['svelte-custom-renderer', 'browser']));
 		build.onLoad({ filter: /\.svelte\.[jt]s$/ }, load_module);
+		build.onLoad({ filter: /\.css$/ }, load_css);
 		build.onLoad({ filter: /\.svelte$/ }, (args) => {
 			components++;
 			return load_svelte(args);

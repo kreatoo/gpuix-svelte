@@ -10,6 +10,7 @@ import { media_query, set_css_vars, type Mutation } from 'gpuix-svelte';
 import { compile_svelte } from '../src/compile.ts';
 import { media_constant, media_matches, parse_media_query } from '../src/media.ts';
 import { mount_headless, find_test_id, click_test_id, all_text, wait, check, finish } from 'gpuix-svelte/test';
+import { readable } from './readable-sheet.ts';
 
 const FIXTURE = fileURLToPath(new URL('./Media.svelte', import.meta.url));
 
@@ -72,12 +73,13 @@ const warn = console.warn;
 console.warn = (message) => warnings.push(String(message));
 const code = compile_svelte(FIXTURE);
 console.warn = warn;
+const sheet = readable(code);
 
-check('a rule under @media carries its query', code.includes('"classes":["grid"],"tag":null,"pseudo":null,"style":{"flexDirection":"column","gap":8},"media":["(max-width: 599px)"]'), true);
-check('a rule under nested @media carries both, outermost first', code.includes('"media":["(max-width: 599px)","(orientation: landscape)"]'), true);
-check('a var() under @media still ships as text', code.includes('"css":"color: var(--narrow-ink)","media":["(max-width: 599px)"]'), true);
-check('a rule outside any @media carries none', code.includes('"classes":["plain"],"tag":null,"pseudo":null,"style":{"color":"gray"}}'), true);
-check('an always-true query is settled at compile time', code.includes('"classes":["plain"],"tag":null,"pseudo":null,"style":{"opacity":0.5}}'), true);
+check('a rule under @media carries its query', sheet.includes('"sel":".grid","pseudo":null,"style":{"flexDirection":"column","gap":8},"media":["(max-width: 599px)"]'), true);
+check('a rule under nested @media carries both, outermost first', sheet.includes('"media":["(max-width: 599px)","(orientation: landscape)"]'), true);
+check('a var() under @media still ships as text', sheet.includes('"css":"color: var(--narrow-ink)","media":["(max-width: 599px)"]'), true);
+check('a rule outside any @media carries none', sheet.includes('"sel":".plain","pseudo":null,"style":{"color":"gray"}}'), true);
+check('an always-true query is settled at compile time', sheet.includes('"sel":".plain","pseudo":null,"style":{"opacity":0.5}}'), true);
 check('an always-false one drops its rules, like the refused ones', code.includes('pink'), false);
 check('a comma list keeps the alternative a window cannot answer', code.includes('"media":["(max-width: 599px), (hover: none)"]'), true);
 const refused = warnings.filter((w) => w.includes('has no GPUI equivalent'));
