@@ -9,6 +9,9 @@ import type { Component } from 'svelte';
 
 import type { Complex, PseudoElement } from './selector.ts';
 
+/** A piece of `content`: a string as written, or the value of one of the element's attributes, from `attr()`. */
+export type ContentPart = string | { attr: string };
+
 /** Any component at all: a `Component<{ a: 1 }>` is not a `Component<{}>`, so a mixed set has no other common type. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyComponent = Component<any, any, any>;
@@ -94,7 +97,7 @@ export type ClassRule = StyleRule & { classes: string[]; tag: string | null; med
 /**
  * One rule of a stylesheet, as `stylesheet.ts` compiled it: `sel` and `spec` are the selector and its specificity, `key`
  * what the renderer indexes it by, `pseudo` the GPUI state its rightmost compound asks for, `el` the pseudo-element it
- * styles, `content` a `::before`/`::after`'s `content` as written, and `important` that its declarations were
+ * styles, `content` a `::before`/`::after`'s `content` (null for `none`), and `important` that its declarations were
  * `!important`, which puts them above every normal one and inline style.
  */
 export type SheetRule = StyleRule & {
@@ -102,7 +105,7 @@ export type SheetRule = StyleRule & {
 	spec: number;
 	key: string;
 	el?: PseudoElement;
-	content?: string;
+	content?: ContentPart[] | null;
 	important?: true;
 	media?: string[];
 };

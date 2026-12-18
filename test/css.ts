@@ -80,7 +80,8 @@ check('class:on toggling on restyles', element_of('toggle')!.style!.backgroundCo
 check('setting style, hover, active or focus-visible restyles', changing(), [0.75, '#333333', '#444444', '#555555']);
 click_text('toggle');
 check('class:on toggling off restyles', element_of('toggle')!.style!.backgroundColor ?? null, null);
-check('removing them restyles', changing(), [null, null, null, null]);
+// The component's bare `:hover` rule is all that is left for the hover, as in a browser.
+check('removing them restyles, back to what the rules give', changing(), [null, 'pink', null, null]);
 
 click_text('dynamic');
 check('swapping the class string restyles', element_of('dynamic')!.style!.opacity, 1);

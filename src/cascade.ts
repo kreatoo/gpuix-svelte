@@ -25,10 +25,9 @@ export interface Matched {
 	important: StyleRule[];
 	before: Entry[];
 	after: Entry[];
-	placeholder: Entry[];
 }
 
-export const NO_MATCH: Matched = Object.freeze({ rules: [], important: [], before: [], after: [], placeholder: [] }) as unknown as Matched;
+export const NO_MATCH: Matched = Object.freeze({ rules: [], important: [], before: [], after: [] }) as unknown as Matched;
 
 /** A dependency's rule keys, by the path from the element that changed to the ones it can restyle. */
 export type DepPaths = Map<string, Set<string>>;
@@ -105,7 +104,10 @@ export function get_index(): Index {
 			else if (key === '*') built.any.push(entry);
 			else push(built.tags, key, entry);
 			if (rule.el) built.pseudo_elements = true;
-			for (const [dep, path] of collect_deps(rule.sel, '', [])) {
+			const deps = collect_deps(rule.sel, '', []);
+			// `attr()` in a `::before`'s content reads the element's attribute, as its selector would.
+			for (const part of rule.content ?? []) if (typeof part !== 'string') deps.push([`a:${part.attr.toLowerCase()}`, '']);
+			for (const [dep, path] of deps) {
 				if (dep === 'focus') built.focus = true;
 				let paths = built.deps.get(dep);
 				if (!paths) built.deps.set(dep, (paths = new Map()));
@@ -157,7 +159,7 @@ export function match_rules(el: MatchNode, env: MatchEnv, media_ok: (media: stri
 	const all: Entry[] = found ?? [];
 	if (all.length > 1) all.sort(by_cascade);
 	if (under !== null) (under as Entry[]).sort(by_cascade);
-	const out: Matched = { rules: [], important: [], before: [], after: [], placeholder: [] };
+	const out: Matched = { rules: [], important: [], before: [], after: [] };
 	for (const entry of [...(under ?? []), ...all]) {
 		const rule = entry.rule;
 		if (rule.el) out[rule.el].push(entry);

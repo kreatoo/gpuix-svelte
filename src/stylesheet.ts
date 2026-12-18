@@ -9,7 +9,7 @@ import { parse, type AST } from 'svelte/compiler';
 import { IMPORTANT, parse_css_text } from './style.ts';
 import { MEDIA_FEATURES, media_constant, parse_media_query } from './media.ts';
 import { compile_complex, type CompiledSelector, type Nesting } from './selector.ts';
-import type { RootRule, SheetRule } from './types.ts';
+import type { ContentPart, RootRule, SheetRule } from './types.ts';
 
 type Warn = (message: string) => void;
 
@@ -164,7 +164,7 @@ export function compile_sheet(css: string, options: SheetOptions): CompiledSheet
 				continue;
 			}
 			if (property === 'content') {
-				content = declaration.value.replace(IMPORTANT, '');
+				content = declaration.value.replace(IMPORTANT, '').trim();
 				continue;
 			}
 			const declared = `${declaration.property}: ${declaration.value.replace(IMPORTANT, '')}`;
@@ -184,6 +184,11 @@ export function compile_sheet(css: string, options: SheetOptions): CompiledSheet
 			if (selector.el !== 'before' && selector.el !== 'after' && content !== undefined) {
 				refuse(`${selector.text} { content: ${content} }`, '`content` only makes a `::before` or `::after`');
 			}
+			let parts: ContentPart[] | null | undefined;
+			if ((selector.el === 'before' || selector.el === 'after') && content !== undefined) {
+				parts = parse_content(content);
+				if (parts === undefined) refuse(`${selector.text} { content: ${content} }`, 'a generated box draws strings and `attr()`; counters, quotes and images have no GPUI equivalent');
+			}
 			const head = {
 				sel: selector.sel,
 				spec: selector.spec,
@@ -195,8 +200,8 @@ export function compile_sheet(css: string, options: SheetOptions): CompiledSheet
 			const vars = scoped ? Object.fromEntries(variables.map(([name, value]) => [name, value.replace(IMPORTANT, '')])) : undefined;
 			const generated = selector.el === 'before' || selector.el === 'after';
 			// A `::before` draws only once some rule gives it `content`, as in a browser, so a block without one still ships.
-			if (normal.length > 0 || vars || (generated && content !== undefined)) {
-				out.rules.push({ ...head, ...body(normal), ...(vars && { vars }), ...(generated && content !== undefined && { content }) } as SheetRule);
+			if (normal.length > 0 || vars || (generated && parts !== undefined)) {
+				out.rules.push({ ...head, ...body(normal), ...(vars && { vars }), ...(generated && parts !== undefined && { content: parts }) } as SheetRule);
 			}
 			if (important.length > 0) out.rules.push({ ...head, ...body(important), important: true } as SheetRule);
 		}
@@ -271,4 +276,52 @@ export function compile_sheet(css: string, options: SheetOptions): CompiledSheet
 
 	walk(sheet.children as Child[], [], null, true);
 	return out;
+}
+
+/**
+ * `content` as a `::before`/`::after` draws it: strings and `attr()`, joined; `null` for `none` and `normal`, which
+ * draw no box; `undefined` for anything else, which a window has nothing to draw with.
+ */
+export function parse_content(value: string): ContentPart[] | null | undefined {
+	const v = value.trim();
+	if (v === 'none' || v === 'normal') return null;
+	const parts: ContentPart[] = [];
+	let i = 0;
+	while (i < v.length) {
+		const ch = v[i];
+		if (/\s/.test(ch)) {
+			i++;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			let text = '';
+			i++;
+			while (i < v.length && v[i] !== ch) {
+				if (v[i] === '\\') {
+					const hex = /^[0-9a-fA-F]{1,6}/.exec(v.slice(i + 1));
+					if (hex) {
+						text += String.fromCodePoint(parseInt(hex[0], 16));
+						i += 1 + hex[0].length;
+						if (v[i] === ' ') i++;
+					} else if (v[i + 1] === '\n') i += 2;
+					else {
+						text += v[i + 1] ?? '';
+						i += 2;
+					}
+				} else text += v[i++];
+			}
+			if (v[i] !== ch) return undefined;
+			i++;
+			parts.push(text);
+			continue;
+		}
+		const attr = /^attr\(\s*([A-Za-z_][\w-]*)\s*\)/.exec(v.slice(i));
+		if (attr) {
+			parts.push({ attr: attr[1] });
+			i += attr[0].length;
+			continue;
+		}
+		return undefined;
+	}
+	return parts;
 }

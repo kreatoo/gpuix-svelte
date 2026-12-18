@@ -9,7 +9,7 @@
  * `:not()`, `:is()`, `:where()` and `:has()` with one compound behind a combinator. `:hover`, `:active` and
  * `:focus-visible` stay GPUI's own pseudo styles, so they are taken only in the rightmost compound, where the
  * matched declarations become that state's nested style; anywhere else the state would have to come from native,
- * which reports none, and the selector is refused. `::before`, `::after` and `::placeholder` close the rightmost
+ * which reports none, and the selector is refused. `::before` and `::after` close the rightmost
  * compound; every other pseudo-element is refused.
  */
 
@@ -53,7 +53,7 @@ export interface Complex {
 	j: Combinator[];
 }
 
-export type PseudoElement = 'before' | 'after' | 'placeholder';
+export type PseudoElement = 'before' | 'after';
 
 /**
  * What a rule's matching depends on, as `[key, path]`: the key is something about one element (`c:name` a class,
@@ -94,7 +94,7 @@ const NTH = new Set(['nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-
 /** Every pseudo-class the matcher answers, for the docs and the refusal text. */
 export const PSEUDO_CLASSES = [...NATIVE_STATES.keys(), ...SIMPLE_PSEUDOS, ...NTH, 'not', 'is', 'where', 'has'];
 
-const PSEUDO_ELEMENTS = new Set<string>(['before', 'after', 'placeholder']);
+const PSEUDO_ELEMENTS = new Set<string>(['before', 'after']);
 /** CSS2 spelled these with one colon, and Svelte's parser reads them as pseudo-classes. */
 const LEGACY_ELEMENTS = new Set(['before', 'after', 'first-line', 'first-letter']);
 
@@ -102,6 +102,12 @@ const LEGACY_ELEMENTS = new Set(['before', 'after', 'first-line', 'first-letter'
 const STEP: Record<Combinator, string> = { ' ': 'd', '>': 'c', '+': 'x', '~': 'n' };
 /** `:has()`'s relative selector as a step from the matched element back to the one with `:has()`: ancestors, the parent, the previous sibling, every preceding sibling. */
 const HAS_STEP: Record<Combinator, string> = { ' ': 'a', '>': 'p', '+': 'y', '~': 'b' };
+
+/** Why a pseudo-element other than `::before` and `::after` draws nothing here. */
+function pseudo_element_reason(name: string) {
+	if (name === 'placeholder') return 'GPUI paints an input\'s placeholder in a fixed grey and takes no colour for it; set the input\'s `placeholder` text and leave its colour';
+	return 'only `::before` and `::after` are drawn';
+}
 
 class Refused extends Error {
 	readonly feature: string;
@@ -257,7 +263,7 @@ function compile_compound(selectors: AST.CSS.SimpleSelector[], ctx: Ctx, subject
 				break;
 			}
 			case 'PseudoElementSelector': {
-				if (!PSEUDO_ELEMENTS.has(s.name)) refuse(`pseudo-element:${s.name}`, 'only `::before`, `::after` and `::placeholder` are drawn');
+				if (!PSEUDO_ELEMENTS.has(s.name)) refuse(`pseudo-element:${s.name}`, pseudo_element_reason(s.name));
 				if (!ctx.top || !subject) refuse(`pseudo-element:${s.name}`, `\`::${s.name}\` can only close a selector`);
 				el = s.name as PseudoElement;
 				spec.c++;
@@ -282,7 +288,7 @@ function compile_compound(selectors: AST.CSS.SimpleSelector[], ctx: Ctx, subject
 			case 'PseudoClassSelector': {
 				const name = s.name.toLowerCase();
 				if (LEGACY_ELEMENTS.has(name) && s.args === null) {
-					if (!PSEUDO_ELEMENTS.has(name)) refuse(`pseudo-element:${name}`, 'only `::before`, `::after` and `::placeholder` are drawn');
+					if (!PSEUDO_ELEMENTS.has(name)) refuse(`pseudo-element:${name}`, pseudo_element_reason(name));
 					if (!ctx.top || !subject) refuse(`pseudo-element:${name}`, `\`:${name}\` can only close a selector`);
 					el = name as PseudoElement;
 					spec.c++;
@@ -526,6 +532,9 @@ function compound_deps(c: Compound, path: string, out: Dep[]) {
 export function compile_complex(complex: AST.CSS.ComplexSelector, scope: string | null = null, nesting: Nesting | null = null): SelectorResult {
 	try {
 		const { sel, spec, state, el } = compile_inner(complex, { top: true, nesting });
+		if (state !== null && el !== null) {
+			refuse(`state-pseudo-element:${state}`, `GPUI's \`:${state}\` would follow the box drawn for the \`::${el}\`, not its element; style the element's \`:${state}\` and the \`::${el}\` apart`);
+		}
 		for (const c of sel.s) {
 			const html = c.t === 'html' || c.p?.some((test) => test.k === 'root');
 			if (html && (c.c || c.a || c.id !== undefined)) {

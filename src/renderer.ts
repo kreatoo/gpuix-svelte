@@ -22,7 +22,7 @@ import { build_style, declare_vars, define_css_vars, define_sheet_vars, flush_va
 import { media_active, media_changed, type Viewport } from './media.ts';
 import { to_gpui_event, WINDOW_KEY_EVENTS } from './events.ts';
 import { place_layer } from './layers.ts';
-import { define_sheet, get_index, match_rules, NO_MATCH, sheets_version, type Matched } from './cascade.ts';
+import { define_sheet, get_index, match_rules, NO_MATCH, sheets_version, type Entry, type Matched } from './cascade.ts';
 import type { MatchEnv, MatchNode } from './selector.ts';
 import { GPUI_TAGS } from './tags.ts';
 import type {
@@ -819,6 +819,76 @@ function apply_style(el: ShadowNode) {
 
 	style_log?.set(el, style);
 	emit(['setStyle', el.nativeId, style]);
+
+	if (m.before.length > 0 || m.after.length > 0 || generated.has(el)) {
+		draw_generated(el, 'before', m.before);
+		draw_generated(el, 'after', m.after);
+	}
+}
+
+/** A `::before` or `::after` drawn as a native node of its element's: text, or a bare box for `content: ""`. */
+interface Generated {
+	/** The element's native id it was made under, so one destroyed with its element is never reused. */
+	owner: number;
+	id: number;
+	box: boolean;
+	text: string;
+}
+const generated = new WeakMap<ShadowNode, { before?: Generated; after?: Generated }>();
+/** What draws its own content, and so has no `::before` or `::after`, as in a browser. */
+const NO_GENERATED = new Set(['input', 'textarea', 'img', 'svg', 'code', 'diff', 'markdown', 'virtual-list']);
+
+function generated_of(el: ShadowNode, which: 'before' | 'after'): Generated | undefined {
+	const g = generated.get(el)?.[which];
+	return g && g.owner === el.nativeId ? g : undefined;
+}
+
+const attr_text = (value: unknown) => (value == null || value === false ? '' : value === true ? '' : String(value));
+
+/** For tests: the native id of an element's `::before` or `::after`, if it draws one. */
+export const generated_id = (el: ShadowNode, which: 'before' | 'after') => generated_of(el, which)?.id ?? null;
+
+function draw_generated(el: ShadowNode, which: 'before' | 'after', entries: Entry[]) {
+	const owner = el.nativeId!;
+	let existing = generated_of(el, which);
+	const normal: StyleRule[] = [];
+	const important: StyleRule[] = [];
+	let content: SheetRule['content'] = undefined;
+	if (!NO_GENERATED.has(el.name)) {
+		for (const { rule } of entries) {
+			(rule.important ? important : normal).push(rule);
+			if (!rule.important && rule.content !== undefined) content = rule.content;
+		}
+	}
+	if (content == null) {
+		if (existing) {
+			emit(['destroyElement', existing.id]);
+			delete generated.get(el)![which];
+		}
+		return;
+	}
+	const text = content.map((part) => (typeof part === 'string' ? part : attr_text(el.attrs[part.attr]))).join('');
+	const box = text === '';
+	if (existing && existing.box !== box) {
+		emit(['destroyElement', existing.id]);
+		existing = undefined;
+	}
+	if (!existing) {
+		existing = { owner, id: ++next_id, box, text: '' };
+		emit(['createElement', existing.id, box ? 'div' : 'text']);
+		const first = which === 'before' ? first_native_from(el.first) : null;
+		const after = which === 'before' ? (generated_of(el, 'after') ?? null) : null;
+		const anchor = first?.nativeId ?? after?.id ?? null;
+		emit(anchor === null ? ['appendChild', owner, existing.id] : ['insertBefore', owner, existing.id, anchor]);
+		let slots = generated.get(el);
+		if (!slots || Object.values(slots).every((g) => g.owner !== owner)) generated.set(el, (slots = {}));
+		slots[which] = existing;
+	}
+	if (!box && existing.text !== text) {
+		emit(['setText', existing.id, text]);
+		existing.text = text;
+	}
+	emit(['setStyle', existing.id, build_style({}, normal, el, important)]);
 }
 
 function unbox(el: ShadowNode) {
@@ -985,12 +1055,8 @@ function attach(n: ShadowNode) {
 	const np = native_parent_of(n.parent);
 	if (np === null || np.nativeId === null) return;
 
-	const before = first_native_after(n);
-	emit(
-		before
-			? ['insertBefore', np.nativeId, n.nativeId, before.nativeId!]
-			: ['appendChild', np.nativeId, n.nativeId]
-	);
+	const before = first_native_after(n)?.nativeId ?? generated_of(np, 'after')?.id ?? null;
+	emit(before !== null ? ['insertBefore', np.nativeId, n.nativeId, before] : ['appendChild', np.nativeId, n.nativeId]);
 	n.attached = true;
 }
 
