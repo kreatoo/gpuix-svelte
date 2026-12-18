@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parse, type AST } from 'svelte/compiler';
 import { UNIVERSAL_PROPS } from '@gpuix/native/host';
-import { compile_selector, compile_source, is_root } from '../src/compile-core.ts';
-import { parse_media_query } from '../src/media.ts';
+import { compile_source } from '../src/compile-core.ts';
+import { compile_sheet, type SheetEvent } from '../src/stylesheet.ts';
 import { lands } from '../src/style.ts';
 import { GPUI_TAGS } from '../src/tags.ts';
 
@@ -83,29 +83,24 @@ const aria_dropped = new Tally();
 const dom_api = new Tally();
 const per_file: Array<{ file: string; error: string | null; warnings: string[] }> = [];
 
-const PSEUDOS = new Set(['hover', 'active', 'focus-visible']);
+const global_rules = new Tally();
 
-/** The first part of a refused selector that `compile_selector` has no answer for, so each refusal counts once. */
-function refusal(complex: AST.CSS.ComplexSelector): string {
-	if (complex.children.length !== 1 || complex.children[0].combinator) return 'combinator';
-	let tag = false;
-	let pseudo = false;
-	for (const s of complex.children[0].selectors) {
-		if (s.type === 'ClassSelector') continue;
-		if (s.type === 'TypeSelector' && !tag) tag = true;
-		else if (s.type === 'PseudoClassSelector' && s.args === null && !pseudo && PSEUDOS.has(s.name)) pseudo = true;
-		else if (s.type === 'PseudoClassSelector') return `pseudo-class:${s.name}`;
-		else if (s.type === 'PseudoElementSelector') return `pseudo-element:${s.name}`;
-		else if (s.type === 'AttributeSelector') return 'attribute-selector';
-		else if (s.type === 'IdSelector') return 'id-selector';
-		else return s.type === 'TypeSelector' ? 'second-tag' : s.type;
-	}
-	return 'no-class-or-tag';
+/**
+ * What the selector and stylesheet compiler reports, counted as the app gets it: a component's CSS as Svelte compiled
+ * it, so a selector Svelte drops as unused counts nowhere, as it reaches no browser either.
+ */
+function on_css(file: string) {
+	return (event: SheetEvent) => {
+		if (event.kind === 'selector-refused') selectors_refused.add(event.feature, file);
+		else if (event.kind === 'selector-accepted') selectors_accepted.add('rule', file);
+		else if (event.kind === 'at-rule-refused') at_rules_refused.add(event.name, file);
+	};
 }
 
 type CssNode = AST.CSS.Rule | AST.CSS.Atrule | AST.CSS.Declaration;
 
-function scan_css(children: CssNode[], file: string, counted: boolean) {
+/** The declarations as written, and which of them land on a GPUI key. */
+function scan_declarations(children: CssNode[], file: string) {
 	for (const node of children) {
 		if (node.type === 'Declaration') {
 			if (node.property.startsWith('--')) continue;
@@ -113,30 +108,9 @@ function scan_css(children: CssNode[], file: string, counted: boolean) {
 			if (!lands(node.property)) declarations_dropped.add(node.property.toLowerCase(), file);
 			continue;
 		}
-		if (node.type === 'Atrule') {
-			const prelude = node.prelude.trim();
-			const list = node.name === 'media' ? parse_media_query(prelude) : null;
-			if (counted) {
-				if (node.name !== 'media') at_rules_refused.add(`@${node.name}`, file);
-				else if (list === null) at_rules_refused.add(`@media ${prelude}`, file);
-			}
-			// Keyframe selectors are offsets, not selectors.
-			if (node.block) scan_css(node.block.children as CssNode[], file, counted && !node.name.endsWith('keyframes'));
-			continue;
-		}
-		const properties = node.block.children.some((child) => child.type === 'Declaration' && !child.property.startsWith('--'));
-		for (const complex of node.prelude.children) {
-			if (!counted) continue;
-			if (is_root(complex)) {
-				if (properties) selectors_refused.add('pseudo-class:root', file);
-				else selectors_accepted.add('root', file);
-			} else if (compile_selector(complex) === null) selectors_refused.add(refusal(complex), file);
-			else selectors_accepted.add('rule', file);
-		}
-		for (const child of node.block.children) {
-			if (child.type === 'Rule' && counted) selectors_refused.add('nested', file);
-		}
-		scan_css(node.block.children as CssNode[], file, false);
+		// Keyframe selectors are offsets, and their declarations are counted with the rest.
+		if (node.type === 'Atrule' && !node.block) continue;
+		scan_declarations(node.block!.children as CssNode[], file);
 	}
 }
 
@@ -209,9 +183,19 @@ for (const file of files) {
 	if (file.endsWith('.css')) {
 		try {
 			const sheet = parse(`<style>${source}</style>`, { modern: true }).css;
-			if (sheet) scan_css(sheet.children as CssNode[], file, true);
+			if (sheet) scan_declarations(sheet.children as CssNode[], file);
 		} catch (error) {
 			at_rules_refused.add(`unparsed stylesheet: ${(error as Error).message.split('\n')[0]}`, file);
+			continue;
+		}
+		const console_warn = console.warn;
+		// Dropped values are tallied as declarations above.
+		console.warn = () => {};
+		try {
+			const sheet = compile_sheet(source, { path: file, module: file.endsWith('.module.css'), warn: () => {}, on_event: on_css(file) });
+			global_rules.add('rules', file, sheet.rules.length);
+		} finally {
+			console.warn = console_warn;
 		}
 		continue;
 	}
@@ -222,7 +206,7 @@ for (const file of files) {
 	// Style values the compiler drops are already tallied as declarations, so their console lines are noise here.
 	console.warn = () => {};
 	try {
-		compile_source(source, file, 'gpuix-svelte/renderer', (message) => void warnings.push(message));
+		compile_source(source, file, 'gpuix-svelte/renderer', (message) => void warnings.push(message), false, on_css(file));
 	} catch (e) {
 		error = (e as Error).message.split('\n')[0];
 		compile_errors.add(error, file);
@@ -233,7 +217,7 @@ for (const file of files) {
 	per_file.push({ file, error, warnings });
 
 	const ast = parse(source, { modern: true });
-	if (ast.css) scan_css(ast.css.children as CssNode[], file, true);
+	if (ast.css) scan_declarations(ast.css.children as CssNode[], file);
 	scan_template(ast.fragment, file);
 	// Cut the style block where the parser found it: a regex would start at a `<style>` mentioned in a script comment.
 	scan_dom(ast.css ? source.slice(0, ast.css.start) + source.slice(ast.css.end) : source, file);
@@ -255,7 +239,8 @@ const headline = {
 	declarations_dropped: declarations_dropped.total,
 	tags_unmapped: tags_unmapped.total,
 	aria_dropped: aria_dropped.total,
-	dom_api: dom_api.total
+	dom_api: dom_api.total,
+	global_rules: global_rules.total
 };
 
 const report = {
@@ -283,8 +268,12 @@ const LABELS: Record<keyof typeof headline, string> = {
 	declarations_dropped: 'Declarations with no GPUI key',
 	tags_unmapped: 'Tags rendered as a warned `div`',
 	aria_dropped: '`aria-*` attributes dropped',
-	dom_api: 'DOM API uses'
+	dom_api: 'DOM API uses',
+	global_rules: 'Rules from global stylesheets applied'
 };
+
+/** The headline numbers that are better higher, where every other one is better lower. */
+const GAINS = new Set<keyof typeof headline>(['global_rules']);
 
 const baseline: { commit: string | null; headline: Partial<typeof headline> } | null = existsSync(values.baseline!)
 	? JSON.parse(readFileSync(values.baseline!, 'utf8'))
@@ -310,7 +299,8 @@ const markdown = [
 	...rows.map((row) => `| ${row.label} | ${row.before} | ${row.now} | ${row.delta} |`),
 	'',
 	`- **Compile errors:** ${top(compile_errors) || 'none'}`,
-	`- **Refused selectors:** ${top(selectors_refused)}`,
+	`- **Refused selectors:** ${top(selectors_refused) || 'none'}`,
+	`- **Refused at-rules:** ${top(at_rules_refused) || 'none'}`,
 	`- **Dropped declarations:** ${top(declarations_dropped)}`,
 	`- **Unmapped tags:** ${top(tags_unmapped)}`,
 	`- **DOM APIs:** ${top(dom_api)}`,
@@ -338,7 +328,7 @@ if (values.check) {
 	for (const key of changed) {
 		const before = baseline.headline[key];
 		if (before === undefined) console.error(`[compat] the baseline has no number for ${LABELS[key]}: ${rerun}`);
-		else if (key === 'components' || headline[key] > before) console.error(`[compat] ${LABELS[key]} went from ${before} to ${headline[key]}`);
+		else if (key === 'components' || (GAINS.has(key) ? headline[key] < before : headline[key] > before)) console.error(`[compat] ${LABELS[key]} went from ${before} to ${headline[key]}`);
 		else console.error(`[compat] ${LABELS[key]} went down from ${before} to ${headline[key]}; lock the gain in: ${rerun}`);
 	}
 	if (changed.length > 0) process.exit(1);

@@ -14,6 +14,7 @@ import { flushSync } from 'svelte';
 import { compile_svelte } from '../src/compile.ts';
 import { import_fresh } from '../src/hot.ts';
 import { mount_headless, find, find_test_id, settle, wait, check, finish } from 'gpuix-svelte/test';
+import { readable } from './readable-sheet.ts';
 
 const FIXTURE = fileURLToPath(new URL('./ScopedVars.svelte', import.meta.url));
 
@@ -29,14 +30,15 @@ const undefined_vars = (warnings: string[]) => warnings.filter((w) => w.includes
 const compile_warnings = capture();
 const code = compile_svelte(FIXTURE);
 console.warn = warn;
+const sheet = readable(code);
 
-check('a rule that only declares variables ships, with them named without the --', code.includes('"classes":["themed"],"tag":null,"pseudo":null,"style":{},"vars":{"tint":"#aa0000"}'), true);
-check('one that also styles keeps both halves', code.includes('"css":"color: var(--own); padding: var(--own-pad)","vars":{"own":"#000003","own-pad":"6px"}'), true);
-check('under @media it carries the query', code.includes('"vars":{"space":"4px"},"media":["(max-width: 599px)"]'), true);
-check('!important is taken off, as off any declaration that is not in :root', code.includes('"vars":{"pinned":"#aa5500"}'), true);
+check('a rule that only declares variables ships, with them named without the --', sheet.includes('"sel":".themed","pseudo":null,"style":{},"vars":{"tint":"#aa0000"}'), true);
+check('one that also styles keeps both halves', sheet.includes('"css":"color: var(--own); padding: var(--own-pad)","vars":{"own":"#000003","own-pad":"6px"}'), true);
+check('under @media it carries the query', sheet.includes('"vars":{"space":"4px"},"media":["(max-width: 599px)"]'), true);
+check('!important is taken off, as off any declaration that is not in :root', sheet.includes('"vars":{"pinned":"#aa5500"}'), true);
 const refused = compile_warnings.filter((w) => w.includes('has no GPUI equivalent'));
 check('a variable under :hover is refused, naming it, and nothing else is', [refused.length, refused[0]?.includes('`.reader:hover { --tint }`')], [1, true]);
-check('while the rule keeps what it styles', [code.includes('"pseudo":"hover","style":{"opacity":0.5}}'), code.includes('#ffffff')], [true, false]);
+check('while the rule keeps what it styles', [sheet.includes('"pseudo":"hover","style":{"opacity":0.5}}'), code.includes('#ffffff')], [true, false]);
 
 // --- the renderer ---------------------------------------------------------------
 let ops: Mutation[] = [];

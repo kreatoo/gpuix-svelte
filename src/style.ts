@@ -512,8 +512,8 @@ function expand(out: GpuiStyle, key: string, value: string) {
 }
 
 // Splits the way Svelte's `style:` read-modify-write does, so a `;` inside quotes, `(...)` or a comment stays in its value.
-function split_declarations(css: string): Array<[property: string, value: string]> {
-	const out: Array<[string, string]> = [];
+function split_declarations(css: string): Array<[property: string, value: string, important: boolean]> {
+	const out: Array<[string, string, boolean]> = [];
 	let quote = '';
 	let depth = 0;
 	let comment = false;
@@ -523,8 +523,9 @@ function split_declarations(css: string): Array<[property: string, value: string
 		const decl = css.slice(start, end);
 		const colon = decl.indexOf(':');
 		const property = decl.slice(0, colon).trim();
-		const value = decl.slice(colon + 1).trim().replace(IMPORTANT, '');
-		if (colon !== -1 && property !== '' && value !== '') out.push([property, value]);
+		const written = decl.slice(colon + 1).trim();
+		const value = written.replace(IMPORTANT, '');
+		if (colon !== -1 && property !== '' && value !== '') out.push([property, value, value !== written]);
 	};
 
 	for (let i = 0; i < css.length; i++) {
@@ -552,14 +553,18 @@ function split_declarations(css: string): Array<[property: string, value: string
 	return out;
 }
 
-/** `from` is the element whose style this is, for the variables declared on it and around it. */
-export function parse_css_text(css: string | null | undefined, from: Scope | null = null): GpuiStyle {
+/**
+ * `from` is the element whose style this is, for the variables declared on it and around it. `important` keeps only the
+ * `!important` declarations (true) or only the rest (false); left out, it keeps both and drops the flag.
+ */
+export function parse_css_text(css: string | null | undefined, from: Scope | null = null, important?: boolean): GpuiStyle {
 	const out: GpuiStyle = {};
 	if (!css) return out;
 
-	for (const [property, raw] of split_declarations(css)) {
+	for (const [property, raw, flagged] of split_declarations(css)) {
 		// A custom property styles nothing itself: `declare_vars` has it.
 		if (property.startsWith('--')) continue;
+		if (important !== undefined && flagged !== important) continue;
 
 		const value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
 		if (value === null) continue;
@@ -600,10 +605,11 @@ function rule_style(rule: StyleRule, el: Scope | null, scoped: boolean): GpuiSty
  * nested objects, which CSS text can't express, so they arrive as their own
  * attributes (or as `:hover`/`:active`/`:focus-visible` rules) and get folded back in here.
  *
- * `attrs` are the raw attribute strings off the shadow node; `rules` the element's
- * matching `<style>` rules, weakest first; `el` the node itself, once `declare_vars` has seen it.
+ * `attrs` are the raw attribute strings off the shadow node; `rules` the element's matching rules, weakest first;
+ * `el` the node itself, once `declare_vars` has seen it; `important` its matching `!important` rules, weakest first,
+ * which outrank the inline style unless that declares its own `!important`, as in CSS.
  */
-export function build_style(attrs: ShadowAttrs, rules: readonly StyleRule[] = [], el: Scope | null = null): GpuiStyle {
+export function build_style(attrs: ShadowAttrs, rules: readonly StyleRule[] = [], el: Scope | null = null, important: readonly StyleRule[] = []): GpuiStyle {
 	vars_read = false;
 	const style: GpuiStyle = {};
 	const pseudo: Partial<Record<'hover' | 'active' | 'focusVisible', GpuiStyle>> = {};
@@ -617,8 +623,16 @@ export function build_style(attrs: ShadowAttrs, rules: readonly StyleRule[] = []
 		else merge(style, declared);
 	}
 
-	// Inline wins over a class, as in CSS.
-	merge(style, parse_css_text(attrs.style as string | undefined, el));
+	// Inline wins over a class, as in CSS, and `!important` over both, inline's over a sheet's.
+	const inline = attrs.style as string | undefined;
+	const flagged = typeof inline === 'string' && inline.includes('!');
+	merge(style, parse_css_text(inline, el, flagged ? false : undefined));
+	for (const rule of important) {
+		const declared = rule_style(rule, el, scoped);
+		if (rule.pseudo) pseudo[rule.pseudo] = merge(pseudo[rule.pseudo] ?? {}, declared);
+		else merge(style, declared);
+	}
+	if (flagged) merge(style, parse_css_text(inline, el, true));
 	for (const [key, attr] of PSEUDO_ATTRS) {
 		const inline = attrs[attr] as string | undefined;
 		if (pseudo[key] || inline) style[key] = merge(pseudo[key] ?? {}, parse_css_text(inline, el));

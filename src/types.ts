@@ -7,6 +7,8 @@ import type { EventPayload, GpuixRenderer, TestGpuixRenderer, WindowOptions } fr
 import type { DebugFrameOverlayMode } from '@gpuix/native/host';
 import type { Component } from 'svelte';
 
+import type { Complex, PseudoElement } from './selector.ts';
+
 /** Any component at all: a `Component<{ a: 1 }>` is not a `Component<{}>`, so a mixed set has no other common type. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyComponent = Component<any, any, any>;
@@ -40,6 +42,10 @@ export interface ShadowNode {
 	uses_vars: boolean;
 	/** One of its rules sits under an `@media` query, so a window resize has to restyle it. */
 	uses_media: boolean;
+	/** The `class` its `class_set` was parsed from. */
+	class_src: unknown;
+	/** Its classes, as selectors read them. */
+	class_set: ReadonlySet<string> | null;
 	/** Its resolved `color`, so a restyle that leaves it alone need not visit the `<svg>`s inheriting it. */
 	own_color: GpuiStyle[string];
 	/** Reachable from the designated GPUI root. */
@@ -84,6 +90,22 @@ export type StyleRule = { pseudo: Pseudo; vars?: Record<string, string> } & (
  * `@media` preludes the rule sits under, outermost first, every one of which has to hold for it to apply.
  */
 export type ClassRule = StyleRule & { classes: string[]; tag: string | null; media?: string[] };
+
+/**
+ * One rule of a stylesheet, as `stylesheet.ts` compiled it: `sel` and `spec` are the selector and its specificity, `key`
+ * what the renderer indexes it by, `pseudo` the GPUI state its rightmost compound asks for, `el` the pseudo-element it
+ * styles, `content` a `::before`/`::after`'s `content` as written, and `important` that its declarations were
+ * `!important`, which puts them above every normal one and inline style.
+ */
+export type SheetRule = StyleRule & {
+	sel: Complex;
+	spec: number;
+	key: string;
+	el?: PseudoElement;
+	content?: string;
+	important?: true;
+	media?: string[];
+};
 
 /**
  * One `:root` rule's custom properties, named without the `--`. `important` holds the ones declared
