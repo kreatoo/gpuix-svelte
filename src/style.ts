@@ -138,6 +138,92 @@ const PSEUDO_ATTRS = [
 /** A struct on the Rust side — CSS text can never produce one. */
 const NEVER = set_of<Exclude<keyof StyleDesc, Takes<string | number | boolean>>>()(['boxShadow', 'hover', 'active', 'focusVisible']);
 
+/** Every key native reads; a CSS property whose camelCase is none of these, nor a shorthand in `BOX`, is lost to serde. */
+export const STYLE_KEYS = set_of<keyof StyleDesc>()([
+	'display',
+	'visibility',
+	'flexDirection',
+	'flexWrap',
+	'flexGrow',
+	'flexShrink',
+	'flexBasis',
+	'alignItems',
+	'alignSelf',
+	'alignContent',
+	'justifyContent',
+	'gap',
+	'rowGap',
+	'columnGap',
+	'gridTemplateColumns',
+	'gridTemplateRows',
+	'gridColumnMin',
+	'gridRowMin',
+	'width',
+	'height',
+	'minWidth',
+	'minHeight',
+	'maxWidth',
+	'maxHeight',
+	'padding',
+	'paddingTop',
+	'paddingRight',
+	'paddingBottom',
+	'paddingLeft',
+	'margin',
+	'marginTop',
+	'marginRight',
+	'marginBottom',
+	'marginLeft',
+	'position',
+	'top',
+	'right',
+	'bottom',
+	'left',
+	'background',
+	'backgroundColor',
+	'color',
+	'opacity',
+	'borderWidth',
+	'borderTopWidth',
+	'borderRightWidth',
+	'borderBottomWidth',
+	'borderLeftWidth',
+	'borderColor',
+	'borderRadius',
+	'borderTopLeftRadius',
+	'borderTopRightRadius',
+	'borderBottomLeftRadius',
+	'borderBottomRightRadius',
+	'boxShadow',
+	'borderStyle',
+	'aspectRatio',
+	'outlineWidth',
+	'outlineColor',
+	'outlineOffset',
+	'fontSize',
+	'fontFamily',
+	'fontWeight',
+	'textAlign',
+	'lineHeight',
+	'whiteSpace',
+	'textOverflow',
+	'lineClamp',
+	'textDecoration',
+	'overflow',
+	'overflowX',
+	'overflowY',
+	'scrollbarColor',
+	'scrollbarWidth',
+	'cursor',
+	'pointerEvents',
+	'userSelect',
+	'selectionColor',
+	'hover',
+	'active',
+	'focusVisible',
+	'keyboardFocusDim'
+]);
+
 /** GPUI has no `inset` field, so that one expands even when it holds one value. */
 const BOX: Record<string, string[] | undefined> = {
 	padding: ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'],
@@ -339,6 +425,12 @@ function substitute_vars(value: string, from: Scope | null): string | null {
 
 function camel(key: string) {
 	return key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+}
+
+/** Whether a CSS property reaches some native style key, directly or through a shorthand `expand` takes apart. */
+export function lands(property: string): boolean {
+	const key = camel(property.toLowerCase());
+	return STYLE_KEYS.has(key) || BOX[key] !== undefined;
 }
 
 /** `12px` must become `12`, while `50%`, `auto` and `#1e1e2e` stay strings. */

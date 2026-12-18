@@ -10,7 +10,6 @@ import type {
 	AnchoredProps,
 	CodeProps,
 	DiffProps,
-	ElementType,
 	ImgProps,
 	MarkdownProps,
 	SvgProps,
@@ -23,6 +22,7 @@ import { build_style, declare_vars, define_css_vars, define_sheet_vars, flush_va
 import { media_active, media_changed, type Viewport } from './media.ts';
 import { to_gpui_event, WINDOW_KEY_EVENTS } from './events.ts';
 import { place_layer } from './layers.ts';
+import { GPUI_TAGS } from './tags.ts';
 import type {
 	ClassRule,
 	DismissLayer,
@@ -38,21 +38,6 @@ import type {
 	WindowKeyType,
 	WindowNative
 } from './types.ts';
-
-/** Anything not listed here degrades to `div`; that includes `canvas`, which native 0.11 lacks and would paint nothing for. */
-const GPUI_TAGS = set_of<Exclude<ElementType, 'canvas'>>()([
-	'div',
-	'text',
-	'img',
-	'svg',
-	'input',
-	'textarea',
-	'anchored',
-	'code',
-	'diff',
-	'markdown',
-	'virtual-list'
-]);
 
 /** Every element's props as native types them (`TextareaProps` holds `InputProps` and `HostProps`). */
 type NativeProps = TextareaProps | CodeProps | DiffProps | MarkdownProps | ImgProps | SvgProps | AnchoredProps | VirtualListProps;
@@ -183,6 +168,13 @@ let commit_scheduled = false;
 const warned_tags = new Set<string>();
 
 /**
+ * Svelte deep-proxies a plain object put in `$state`, so a node a component holds would stop being itself; one with its
+ * own prototype is left alone, as a DOM node is. Being an `EventTarget` to `instanceof` also has `$state.snapshot`
+ * return the node as it is, where it would otherwise clone the whole shadow tree under it.
+ */
+const SHADOW_NODE: object = Object.freeze(Object.create(EventTarget.prototype));
+
+/**
  * Window-level key and selection events arrive on whatever id `setWindowKeyEvents` and
  * `setWindowSelectionChange` were given, so
  * one pseudo node, never materialised, holds their listeners under that id.
@@ -267,7 +259,7 @@ function emit(op: Mutation) {
 }
 
 function node(kind: NodeKind, name: string, data: string): ShadowNode {
-	return {
+	return Object.assign(Object.create(SHADOW_NODE) as ShadowNode, {
 		kind,
 		name,
 		data,
@@ -287,7 +279,7 @@ function node(kind: NodeKind, name: string, data: string): ShadowNode {
 		last: null,
 		prev: null,
 		next: null
-	};
+	});
 }
 
 function link(parent: ShadowNode, child: ShadowNode, anchor: ShadowNode | null) {

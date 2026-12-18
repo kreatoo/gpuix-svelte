@@ -1,0 +1,4 @@
+[submodule "corpus/yazi"]
+	path = corpus/yazi
+	url = https://src.krea.to/kreato/yazi.git
+	shallow = true
