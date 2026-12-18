@@ -90,6 +90,9 @@ const in_each = preprocess('<script>let rows = $state([]);</script>{#each items 
 check('bind:this inside an {#each} follows the block’s own names, and outside it follows none', [in_each.includes('((i) =>'), in_each.match(/\(\(i\) =>/g)?.length], [true, 1]);
 const icon = preprocess('<script>let { name, size } = $props();</script><svg width={size} class="x" viewBox="0 0 16 16" stroke="currentColor">{@html ICONS[name]}</svg>', 'gpuix-svelte/renderer').code;
 check('{@html} inside an <svg> becomes its source, with its own opening tag', [icon.includes('source={__gpuix_svg_source(`<svg width="${__gpuix_attr(size)}" viewBox="0 0 16 16" stroke="currentColor">`, ICONS[name])}'), icon.includes('__gpuix_html')], [true, false]);
+const commented = preprocess('<svg viewBox="0 0 16 16"><!-- icon -->{@html ICON}</svg>', 'gpuix-svelte/renderer').code;
+check('a comment beside the {@html} doesn’t keep it out of the svg’s source', commented.includes('__gpuix_svg_source('), true);
+check('a key named like an object property stays as GPUI names it', [dom_key('constructor'), dom_key('toString')], ['constructor', 'toString']);
 
 // {@html}: a tree of plain nodes, with what a page could run taken out.
 check(
@@ -141,6 +144,17 @@ check(
 	'an <svg> becomes inert markup for <svg source>, its <style> kept and anything that runs or loads taken out',
 	parse_html('<svg width="10" height="12px" onload="x()"><style>.a{fill:red;background:url(http://x.test/i)}@import "y.css";</style><script>x()</script><foreignObject><div>hi</div></foreignObject><use href="#a"/><use href="https://x.test/s.svg#a"/><path class="a" fill="url(#g)" d="M1 1"/></svg>'),
 	[{ tag: 'svg', text: '', attrs: { source: '<svg width="10" height="12px" xmlns="http://www.w3.org/2000/svg"><style>.a{fill:red;background:none}</style><use href="#a"/><use/><path class="a" fill="url(#g)" d="M1 1"/></svg>', style: 'width: 10px; height: 12px' }, children: [], void: true }]
+);
+check(
+	'an svg style sheet loses @import and external url() however they are spelled',
+	sanitize_svg('<svg><style>@im/**/port "http://evil.test/a.css"; @im\\70 ort "http://evil.test/b.css"; .a{fill:u\\72l(http://evil.test/c)} .b{content:"\\""}</style><path style="fill:u\\72 l(http://evil.test/d);stroke:red"/></svg>').markup,
+	'<svg xmlns="http://www.w3.org/2000/svg"><style>  .a{fill:none} .b{content:"\\""}</style><path style="fill:none;stroke:red"/></svg>'
+);
+check('xml:base is dropped, so a #reference stays inside the drawing', sanitize_svg('<svg xml:base="file:///etc/passwd" xml:space="preserve"><use href="#a"/></svg>').markup, '<svg xml:space="preserve" xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>');
+check(
+	'an <svg> ends at its own close tag, whatever its style sheet or comments mention',
+	parse_html('<svg><style>a{content:"<svg>"}</style><!-- <svg> --></svg><p>after</p>').map((node) => node.tag),
+	['svg', 'p']
 );
 check('svg element and attribute names keep their case', sanitize_svg('<svg viewBox="0 0 1 1"><linearGradient id="g"><stop/></linearGradient></svg>').markup, '<svg viewBox="0 0 1 1" xmlns="http://www.w3.org/2000/svg"><linearGradient id="g"><stop/></linearGradient></svg>');
 
@@ -353,4 +367,4 @@ check('unmounting unsubscribes from the window', bind.snapshot().keys, ['k', 'Es
 check('and lets go of every node bind:this held', bind.row_ids(), [null, null, null]);
 rmSync(dir, { recursive: true, force: true });
 
-finish('preprocess', 56);
+finish('preprocess', 61);

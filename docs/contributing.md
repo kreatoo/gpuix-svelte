@@ -18,6 +18,9 @@ nvm use
 bun install
 ```
 
+Install with Bun, not npm: `packages/ui` depends on the package as `workspace:*`, which `npm install`
+refuses, and Bun 1.3 and earlier can't read this `bun.lock`.
+
 On Linux, install `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0` first, and
 `mesa-vulkan-drivers` plus `xvfb` on a machine without a display.
 

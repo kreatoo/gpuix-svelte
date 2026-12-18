@@ -103,7 +103,7 @@ const DOM_KEYS: Record<string, string> = {
 /** A GPUI key name as a browser's `KeyboardEvent.key` spells it, so a handler written for the browser compares the same. */
 export function dom_key(key: string | undefined, key_char?: string): string {
 	if (key === undefined) return 'Unidentified';
-	if (key in DOM_KEYS) return DOM_KEYS[key];
+	if (Object.hasOwn(DOM_KEYS, key)) return DOM_KEYS[key];
 	if (/^f\d{1,2}$/.test(key)) return key.toUpperCase();
 	// With Shift held, a browser reports the character the key made: `A`, `!`.
 	return key_char && key_char.length === 1 && key.length === 1 ? key_char : key;

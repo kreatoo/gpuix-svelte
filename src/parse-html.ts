@@ -184,13 +184,18 @@ function after_close(source: string, name: string, from: number): { start: numbe
 	return match ? { start: match.index, end: pattern.lastIndex } : { start: source.length, end: source.length };
 }
 
-const SVG_TAG = /<(\/?)svg(?=[\s/>])[^>]*?(\/?)>/gi;
+/**
+ * An `<svg>` tag, or something to step over whole: a comment, a CDATA section or a style sheet, whose text can mention
+ * `<svg` without opening one. `[^<>]` keeps a tag that never closes from making the search quadratic.
+ */
+const SVG_TAG = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<style(?=[\s/>])[^<>]*>[\s\S]*?(?:<\/style\s*>|$)|<(\/?)svg(?=[\s/>])[^<>]*?(\/?)>/gi;
 
 /** Where the `<svg>` opened just before `from` ends, counting the ones nested in it. */
 function svg_end(source: string, from: number): number {
 	SVG_TAG.lastIndex = from;
 	let depth = 1;
 	for (let match = SVG_TAG.exec(source); match; match = SVG_TAG.exec(source)) {
+		if (match[1] === undefined) continue;
 		if (match[1] === '/') depth--;
 		else if (match[2] !== '/') depth++;
 		if (depth === 0) return SVG_TAG.lastIndex;
@@ -213,9 +218,20 @@ const escape_attribute = (value: string) => escape_text(value).replace(/"/g, '&q
 const EXTERNAL_URL = /url\(\s*(?!['"]?#)[^)]*\)/gi;
 const HAS_EXTERNAL_URL = /url\(\s*(?!['"]?#)[^)]*\)/i;
 
-/** A style sheet inside an SVG, kept because a diagram's look is in it, without anything that would fetch. */
+/**
+ * CSS as its parser reads it, so a filter sees what will run: comments go (`@im/**\/port`), and escapes that spell a
+ * letter, a digit or `@` (`@im\70 ort`, `u\72l(`) are written out. Other escapes stay, so a string keeps its quotes.
+ */
+function css_plain(css: string): string {
+	return css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '').replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|([^0-9a-fA-F\n\r\f]))/g, (match, hex: string | undefined, char: string | undefined) => {
+		const value = hex === undefined ? char! : String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff) || 0xfffd);
+		return /^[\w@-]$/.test(value) ? value : match;
+	});
+}
+
+/** A style sheet or `style` attribute inside an SVG, kept because a diagram's look is in it, without anything that would fetch. */
 function svg_css(css: string): string {
-	return escape_text(css.replace(/@import[^;]*;?/gi, '').replace(EXTERNAL_URL, 'none').replace(/expression\s*\(/gi, ''));
+	return css_plain(css).replace(/@import[^;]*;?/gi, '').replace(EXTERNAL_URL, 'none').replace(/expression\s*\(/gi, '');
 }
 
 export interface SvgMarkup {
@@ -251,7 +267,7 @@ export function sanitize_svg(source: string): SvgMarkup {
 			count++;
 			if (name === 'style') {
 				const close = after_close(source, 'style', end);
-				out += `<style>${svg_css(source.slice(end, close.start))}</style>`;
+				out += `<style>${escape_text(svg_css(source.slice(end, close.start)))}</style>`;
 				return close.end;
 			}
 			let tag = `<${name}`;
@@ -259,11 +275,11 @@ export function sanitize_svg(source: string): SvgMarkup {
 			for (const [attr, value] of attrs) {
 				const lower = attr.toLowerCase();
 				if (!/^[a-zA-Z_:][\w:.-]*$/.test(attr) || lower.startsWith('on')) continue;
+				// `xml:base` would turn every `#id` reference into one outside the drawing; only `xml:space` and `xml:lang` stay.
+				if (lower.startsWith('xml:') && lower !== 'xml:space' && lower !== 'xml:lang') continue;
 				if (lower === 'href' || lower === 'xlink:href') {
 					if (!value.trim().startsWith('#')) continue;
-				} else if (lower === 'style') {
-					if (/expression\s*\(|@import/i.test(value)) continue;
-				} else if (HAS_EXTERNAL_URL.test(value)) {
+				} else if (lower !== 'style' && HAS_EXTERNAL_URL.test(css_plain(value))) {
 					continue;
 				}
 				if (lower === 'xmlns') xmlns = true;
@@ -274,7 +290,7 @@ export function sanitize_svg(source: string): SvgMarkup {
 						else height = +size[1];
 					}
 				}
-				tag += ` ${attr}="${escape_attribute(lower === 'style' ? value.replace(EXTERNAL_URL, 'none') : value)}"`;
+				tag += ` ${attr}="${escape_attribute(lower === 'style' ? svg_css(value) : value)}"`;
 			}
 			if (stack.length === 0 && !xmlns) tag += ' xmlns="http://www.w3.org/2000/svg"';
 			if (is_void) {

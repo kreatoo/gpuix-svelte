@@ -316,7 +316,7 @@ export function preprocess(source: string, renderer_module: string, filename?: s
 	/** `<svg …>{@html icon}</svg>`: GPUI draws an `<svg>` from markup, so the content goes into its `source`. */
 	function svg_with_html(node: Node) {
 		const fragment = node.fragment as { nodes: Node[] };
-		const content = fragment.nodes.filter((child) => !(child.type === 'Text' && !(child.data as string).trim()));
+		const content = fragment.nodes.filter((child) => child.type !== 'Comment' && !(child.type === 'Text' && !(child.data as string).trim()));
 		if (content.length !== 1 || content[0].type !== 'HtmlTag') return;
 		const attributes = node.attributes as Node[];
 		if (attributes.some((a) => a.type === 'Attribute' && a.name === 'source')) return;
