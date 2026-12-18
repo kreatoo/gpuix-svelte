@@ -3,11 +3,12 @@
 	"headline": {
 		"components": 204,
 		"compile_errors": 0,
-		"selectors_refused": 966,
-		"at_rules_refused": 92,
+		"selectors_refused": 50,
+		"at_rules_refused": 91,
 		"declarations_dropped": 1805,
 		"tags_unmapped": 1367,
 		"aria_dropped": 299,
-		"dom_api": 559
+		"dom_api": 559,
+		"global_rules": 722
 	}
 }

@@ -69,6 +69,22 @@
 	</div>
 	<div class="has" data-case=":has(> .x)" data-expect="#181818"><div class="x"></div></div>
 	<div class="has" data-case=":has(> .x) on a grandchild" data-expect="none"><div><div class="x"></div></div></div>
+	<div class="has-d" data-case=":has(.x) on a grandchild" data-expect="#232323"><div><div class="x"></div></div></div>
+	<div>
+		<div class="has-s" data-case=":has(+ .x)" data-expect="#242424">a</div>
+		<div class="x"></div>
+		<div class="has-s" data-case=":has(+ .x) with no such sibling" data-expect="none">a</div>
+	</div>
+	<div class="only"><text data-case=":only-child" data-expect="#252525">a</text></div>
+	<div class="types">
+		<div data-case=":nth-last-child(3)" data-expect="#272727">a</div>
+		<text data-case=":first-of-type" data-expect="#262626">a</text>
+		<text data-case=":first-of-type, the second of its type" data-expect="none">a</text>
+	</div>
+	<div>
+		<input class="ro" readonly value="a" />
+		<text class="after-ro" data-case=":read-only" data-expect="#282828">a</text>
+	</div>
 
 	<!-- :global -->
 	<div class="gl"><text class="g1" data-case=":global(.x)" data-expect="#191919">a</text></div>
@@ -168,6 +184,24 @@
 	}
 	.has:has(> .x) {
 		color: #181818;
+	}
+	.has-d:has(.x) {
+		color: #232323;
+	}
+	.has-s:has(+ .x) {
+		color: #242424;
+	}
+	.only text:only-child {
+		color: #252525;
+	}
+	.types text:first-of-type {
+		color: #262626;
+	}
+	.types :nth-last-child(3) {
+		color: #272727;
+	}
+	.ro:read-only + .after-ro {
+		color: #282828;
 	}
 	.gl :global(.g1) {
 		color: #191919;

@@ -137,6 +137,9 @@ is the DOM element.
   resolves natively; `null` removes one. It writes `<html>`'s inline style, which is why a value
   set this way wins over a `:root` rule in a `<style>` block, on GPUI too
   ([Styling](styling.md#a-light-and-a-dark-palette)).
+- `set_html_attribute('data-theme', 'dark')` sets an attribute on `document.documentElement`, or
+  removes it for `null`, so `html[data-theme='dark']` and `:root.dark` rules match natively as
+  they do on GPUI ([Styling](styling.md#selectors-that-match)).
 - `on_window_key('keydown', handler)` listens on `window`. The event is shaped like GPUI's:
   `e.key` is spelled the GPUI way (`escape`, `enter`, `space`, `up`, lowercase letters, and under
   Alt or Shift the physical key's letter or digit, so ⌥T is `t` with `alt`), `e.modifiers` has

@@ -24,12 +24,14 @@ work for class rules, which are translated the same way.
 
 - Inline `style` and `style:` directives. Box shorthands (`padding: 8px 16px`, `margin`,
   `border-width`, `border-radius`, `gap`, `inset`) expand to GPUI's longhands.
-- `<style>` rules made of classes, at most one tag, and `:hover`, `:active` or `:focus-visible`:
-  `.btn`, `.btn.primary`, `.a, .b`, `div`, `div.card`. They're scoped per component, like Svelte's
-  DOM output. The rule with more classes wins; with equal classes, a rule with a tag beats one
-  without; after that, the later rule wins. Inline `style` beats every plain class rule, but a
-  class `:hover`, `:active` or `:focus-visible` rule still applies on top of it while the element
-  is in that state. `class:` directives and dynamic class strings restyle live.
+- `<style>` rules with CSS's selectors: combinators, attribute selectors, `:not()`, `:is()`,
+  `:where()`, `:has()`, the structural and form pseudo-classes, `::before` and `::after`, and
+  `:global`. They're scoped per component, like Svelte's DOM output, and apply in CSS's order of
+  specificity, then source order. Inline `style` beats every rule but an `!important` one, and a
+  `:hover`, `:active` or `:focus-visible` rule still applies on top of it while the element is in
+  that state. `class:` directives, dynamic class strings and attribute changes restyle live. See
+  [Selectors and stylesheets](#selectors-and-stylesheets).
+- Imported `.css` files, as global stylesheets, and `*.module.css` files as CSS modules.
 - `hover="..."`, `active="..."` and `focus-visible="..."` attributes, for hover, press and
   keyboard-focus styles set directly on the element.
 - `@media` blocks over the window's `width`, `height` and `orientation`, restyled as the window is
@@ -58,15 +60,11 @@ work for class rules, which are translated the same way.
 - Unitless `line-height`: `line-height: 1.5` means 1.5 px, so give it a unit.
 - A bare number on a property that takes a word or a colour (`color: 123456`, `background: 0`) is
   dropped with a warning.
-- `!important` is ignored: the declaration applies as if it were not there, so it can't make a class
-  rule beat inline `style`. The one place it counts is on a variable in a `:root` rule, which it
-  puts above `set_css_vars`.
 - `display: none` has no effect. Use `{#if}`, or `visibility: hidden` to keep the box.
-- Any other selector: combinators (descendant, `>`, `+`, `~`), pseudo-classes besides `:hover`,
-  `:active` and `:focus-visible`, pseudo-elements, `:global`, attribute selectors, nesting, and
-  every at-rule but `@media` (see [Media queries](#media-queries)). The compiler refuses them with
-  a warning. `:root`, also written `:global(:root)`, is accepted for the variables it declares
-  (see [Theming with CSS variables](#theming-with-css-variables)).
+- `:hover`, `:active` or `:focus-visible` on an ancestor or a sibling, `::placeholder` and other
+  pseudo-elements besides `::before` and `::after`, and every at-rule but `@media` and `@import`.
+  The compiler refuses them with a warning; [What's refused, and why](#whats-refused-and-why) has
+  the full list.
 - `transform`, `transition`, `z-index`, `letter-spacing` and `font-style` are ignored, mostly
   without a warning.
 - `direction` is ignored, and so is a `dir` attribute: on macOS and Linux a line runs in the
@@ -179,12 +177,128 @@ These are accepted, but they mean something different from what CSS would.
 
 </details>
 
+## Selectors and stylesheets
+
+The CSS Svelte compiles for a component, and any `.css` file you import, is turned into rules the
+renderer matches against its own tree, the way a browser matches the DOM. Every claim below names
+the test that checks it, and `test/selectors.ts` and `test/stylesheets.ts` compare each case with
+what Chrome computes for the same markup.
+
+### Selectors that match
+
+- Type, class, id and `*`, compounded (`div.card.open#main`). `body` is your app's root element and
+  `html` / `:root` the window around it. *(test/selectors.ts, test/stylesheets.ts "body is the
+  window's root element")*
+- Combinators: descendant, `>`, `+` and `~`. *(test/selectors.ts "descendant", "child",
+  "adjacent sibling", "general sibling")*
+- Attribute selectors: `[a]`, `[a=v]`, `[a~=v]`, `[a|=v]`, `[a^=v]`, `[a$=v]`, `[a*=v]`, and the `i`
+  flag; without `i` a value is case-sensitive, as in HTML. *(test/selectors.ts "[attr…]" cases)*
+- `:not()`, `:is()` and `:where()` with selector lists. `:is()` counts its most specific argument
+  and `:where()` counts nothing. *(test/selectors.ts ":not(list)", ":is()", ":where()")*
+- `:has()` with one compound behind a combinator: `:has(> .x)`, `:has(.x)`, `:has(+ .x)` and
+  `:has(~ .x)`. *(test/selectors.ts ":has(> .x)", ":has(.x) on a grandchild", ":has(+ .x)")*
+- Structural pseudo-classes: `:first-child`, `:last-child`, `:only-child`, the `-of-type` forms,
+  `:nth-child()`, `:nth-last-child()`, `:nth-of-type()` and `:nth-last-of-type()` with `an+b`,
+  `odd` and `even`, and `:empty` (text inside counts, as in CSS). *(test/selectors.ts
+  ":first-child", ":last-child", ":only-child", ":first-of-type", ":nth-child(2n+1)",
+  ":nth-last-child(3)", ":empty", ":empty with text")*
+- Form and focus state: `:disabled`, `:enabled`, `:checked`, `:read-only`, `:read-write`, `:focus`
+  and `:focus-within`, which follow the element's attributes and the window's focus.
+  *(test/selectors.ts ":disabled", ":enabled", ":checked", ":read-only", ":focus-within, once its
+  input has focus")*
+- `:hover`, `:active` and `:focus-visible` on the element a rule styles (`.row .icon:hover`, with
+  anything to the left of it) stay GPUI's own: GPUI applies them as the pointer and keyboard move,
+  and no JavaScript runs for them. *(test/css.ts)*
+- `:global(...)` in all its Svelte forms, including inside a CSS module. *(test/selectors.ts
+  ":global(.x)", ".a :global(.b)"; test/stylesheets.ts ":global() inside a CSS module")*
+- Nested rules, which Svelte flattens. *(test/css.ts "a nested rule is accepted")*
+- `<html>`'s attributes and classes, which you set with `set_html_attribute('data-theme', 'dark')`
+  (or `null` to remove one), so `html[data-theme='dark'] .title` and a `:root.dark { --accent: … }`
+  palette work. The DOM build sets the same attribute on `document.documentElement`.
+  *(test/stylesheets.ts "an attribute on <html> restyles…", "and a class on <html> switches a
+  :root.dark palette")*
+
+### Pseudo-elements
+
+`::before` and `::after` (and the one-colon `:before` / `:after`) are drawn as the element's first
+and last child, so a child added later lands between them. `content` takes strings, with CSS
+escapes, and `attr(name)`, which follows the attribute as it changes; `none` and `normal` draw
+nothing. A rule's other declarations style the generated box like any element. They're not drawn
+inside `input`, `textarea`, `img`, `svg`, `code`, `diff`, `markdown` and `virtual-list`, which a
+browser doesn't draw them in either for replaced elements. *(test/selectors.ts "::before and
+::after", "::after with attr()", "a ::before is its element's first native child…")*
+
+### What's refused, and why
+
+Each is refused when the file compiles, with a warning that names the file and the selector, and
+the rest of the sheet still applies. *(test/css.ts, test/selectors.ts "every selector in the
+fixture compiles")*
+
+- `:hover`, `:active` or `:focus-visible` on an ancestor or a sibling (`.row:hover .icon`). GPUI
+  keeps those states to the element it styles and tells nobody, so nothing could restyle the
+  element inside. GPUI's `group_hover` would answer this, once `@gpuix/native` exposes it.
+- Two of those states on one compound (`.btn:hover:active`), and any of them inside `:not()`,
+  `:is()` or `:has()`. GPUI styles one state at a time, and never reports it.
+- A state on a pseudo-element (`.x::after:hover`). GPUI's state would follow the generated box,
+  not its element.
+- `::placeholder`. GPUI paints an input's placeholder in a fixed grey and takes no colour for it.
+- Every other pseudo-element (`::marker`, `::backdrop`, `::-webkit-scrollbar`, `::selection`,
+  which `selection-color` replaces). Only `::before` and `::after` are drawn.
+- `:has()` with more than one compound, or nested in `:is()`, `:not()` or another `:has()`, and
+  `:nth-child(… of S)`.
+- `content` other than strings and `attr()`: counters, quotes and images have no GPUI equivalent.
+- At-rules other than `@media` and `@import`: `@keyframes`, `@font-face`, `@supports`,
+  `@container`, and `@media` queries a window can't answer (see [Media queries](#media-queries)).
+
+### Specificity and order
+
+Rules apply in CSS's order: by specificity, then by where they were written. Global stylesheets
+come before every component's styles, in the order they were first imported (an `@import` before
+the file that imports it), so a component's rule wins a tie with a global one. Inline `style`
+beats every rule, and `!important` beats inline style, in a global sheet as in a component.
+*(test/selectors.ts "a tie goes to the rule written later", "!important beats an id", "inline style
+beats a class"; test/stylesheets.ts "a tie between a global sheet and the component goes to the
+component", "!important in a global sheet beats the component")*
+
+### Global stylesheets
+
+`import './app.css'` from a component or a module loads the sheet once, globally, for the whole
+window, with what it `@import`s loaded first. Its `:root` variables join the others, and its rules
+match anywhere in the tree. A sheet imported once the tree is up restyles it at the next commit,
+and under `render_hot` an edit to a `.css` file restyles what its rules match in place, without
+remounting anything. *(test/stylesheets.ts "a global sheet imports what it @imports first", "a sheet
+imported once the tree is up…", "an edited sheet restyles in place…")*
+
+### CSS modules
+
+A file named `*.module.css` is a CSS module: its classes are renamed so they can't clash, and the
+default export maps each written name to the new one. `:global(...)` inside it keeps a name as
+written. *(test/stylesheets.ts "a CSS module exports its classes renamed", "a CSS module class",
+"a CSS module's class leaves the written name alone")*
+
+```svelte
+<script>
+  import styles from './card.module.css';
+</script>
+
+<div class={styles.card}>…</div>
+```
+
+### What a change restyles
+
+A rule is compiled to know which attributes, classes and neighbours it reads, so a change restyles
+only the elements some rule could now match differently. A class on an ancestor restyles the
+descendants a rule names under that class, not the ancestor; a sibling arriving or leaving restyles
+the one after it for `+` and every later one only when a `~` rule reads it; an attribute no rule
+reads restyles nothing; and an edited sheet restyles only what its old or new rules can match.
+*(test/invalidation.ts, test/stylesheets.ts "and only what its rules can match restyles")*
+
 ## Theming with CSS variables
 
 Class rules are compiled ahead of time, but a `var()` in one resolves at runtime. A variable can
 be declared in four places, and reaches as far from each as it does in a browser:
 
-- A `:root` rule, in any component's `<style>`: the whole app.
+- A `:root` rule, in any component's `<style>` or an imported `.css` file: the whole app.
 - `set_css_vars()`, from JavaScript: the whole app, over what `:root` says. This is how a theme is
   switched ([A light and a dark palette](#a-light-and-a-dark-palette)).
 - An element, in a class rule or its inline `style`: that element and everything inside it
@@ -234,16 +348,18 @@ A `:root` rule follows the browser's rules wherever a window can:
 - `@media` around the rule works as around any other (see [Media queries](#media-queries)), so
   `@media (max-width: 700px) { :root { --gap: 8px; } }` changes `--gap` as the window is resized.
 - `:global(:root)` means the same.
+- A property that is not a variable (`:root { color: #ededed; }`) styles your app's root element,
+  under that element's own rules, as `<html>` would around `<body>`. *(test/root-vars.ts "a property
+  in :root styles the window's root element")*
 - Under `render_hot`, an edit to the rule shows on save, like any other style.
 
 What a browser would honour and a window can't is refused when the component compiles, with a
 warning naming the file:
 
-- A property that is not a variable (`:root { color: red; }`). In a browser it styles `<html>`,
-  and a window has no element above your app's own root, so style that one or pass `rootStyle`.
-- `:root` with anything attached (`:root.dark`, `:root:hover`), and `@media` queries a window has
-  no answer for, such as `prefers-color-scheme`. Switch a palette with `set_css_vars` instead, or
-  put the class on an element of your own, which can declare variables like any other.
+- `@media` queries a window has no answer for, such as `prefers-color-scheme`. Switch a palette
+  with `set_css_vars`, or with a class on `<html>` that `set_html_attribute('class', 'dark')` sets
+  for a `:root.dark` rule. *(test/stylesheets.ts "and a class on <html> switches a :root.dark
+  palette")*
 - A variable declared for a state (`.card:hover { --tint: #fff; }`, and the same under `:active`
   and `:focus-visible`). GPUI applies those three states itself and tells nobody, so the elements
   inside could not follow. The rule's other declarations still apply.

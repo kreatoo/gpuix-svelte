@@ -618,7 +618,7 @@ user-facing page and `packages/ui/README.md` the npm readme. The design:
   its SVG through `<svg source>` while a browser needs the markup inline. The components' own comments carry the
   other per-renderer reasons (the text fields' `focused` class and disabled `.shield`, `Toggle`'s
   `motion`, `Toaster`'s key, `Select` on Alt+Down).
-- **CSS that holds on both**: no descendant selectors, no `@keyframes` (`Spinner` and `Skeleton` are
+- **CSS that holds on both**: no `:hover` on an ancestor (`.row:hover .icon`), no `@keyframes` (`Spinner` and `Skeleton` are
   timers), a length `flex-basis` only under a width query (`0` is fine anywhere; GPUI has no `auto`
   for it), `border-width: 0 0 1px 0` rather than a lone `border-style`, which a browser draws
   3 px wide, and `position: relative` on any sibling that follows a `position: absolute` one and must
@@ -826,16 +826,38 @@ the compiler drops comments and joins the text around them, which keeps every li
 errors and warnings. A source that does not parse is handed to `compile` unchanged, which reports it.
 
 **`<style>` blocks.** The compiler refuses `css: 'injected'` under a custom renderer and hands the
-scoped CSS back instead, so `compile-core.ts` walks the block's AST (`modernAst: true`) and appends
-a `define_styles(scope, rules)` call to the component: one rule per compound selector, keyed by the
-`svelte-<hash>` scope class the compiler already stamps on every matched element (`cssHash` captures
-it). What is accepted and refused (with a warning naming the file) is docs/styling.md "What works
-and what does not"; declarations go through `parse_css_text` at compile time, so the value checks
-below apply to them too. An `@media` block whose prelude `parse_media_query` accepts tags the rules
-inside with `media: [prelude, …]`, outermost first. Rules are emitted weakest first (tags under
-classes, then source order, a media rule keeping its place), and the renderer's `class_rules()`
-picks the ones whose classes the element carries on every `class` change, so `class:` directives and
-dynamic class strings restyle for free.
+scoped CSS back instead, so `compile-core.ts` hands Svelte's compiled CSS (scope classes stamped,
+`:global` already resolved) to `stylesheet.ts`, which appends a `define_styles(scope, rules)` call to
+the component. `selector.ts` compiles each complex selector to a right-to-left matcher (`sel`), its
+specificity (`spec`, packed a·1e6+b·1e3+c), the key `cascade.ts` indexes it by (`#id`, else an own
+class, else `html` for a subject only `<html>` matches, else the tag, else the scope class, else
+`*`), and its `deps`: every attribute, class, tag or neighbour test, with the path from the element
+tested to the subject. What is accepted and refused (with a warning naming the file and the
+unscoped selector) is docs/styling.md "Selectors and stylesheets"; declarations go through
+`parse_css_text` at compile time, so the value checks below apply to them too. An `@media` block
+whose prelude `parse_media_query` accepts tags the rules inside with `media: [prelude, …]`,
+outermost first. `match_rules` sorts what matches by specificity and then `order` (global sheets
+first, then components, each in registration order, then rule index), keeps `!important`
+declarations as their own layer over inline `style`, and the window's root element matches `body`
+and takes the `html`/`:root` rules (tried against the virtual `HTML_NODE`, whose attributes
+`set_html_attribute()` sets) under its own.
+
+**Restyling only what can change.** `renderer.ts`'s `invalidate(el, keys)` takes the dep keys a change
+touched (`attr_keys` for a `class` or attribute edit, `element_keys` for an insert or removal) and,
+for each rule path in `get_index().deps`, walks from the changed element along the path (`walk`) to
+the elements a rule could now match differently, restyling those whose own keys some such rule is
+indexed by; `invalidate_around` covers sibling moves (`+` the next one, `~` every later one only when
+a `~` rule reads the change, `:nth-*`/`:first-child`/`:last-child`/`:empty` as they need). A sheet
+defined or reloaded records its old and new rules' keys (`take_changed_keys`), and the commit
+restyles only elements with one of them. `test/invalidation.ts` counts restyles for each case.
+`::before`/`::after` are native children the renderer owns (`generated`, `draw_generated`), first and
+last, never on `NO_GENERATED` tags.
+
+**Global stylesheets and CSS modules.** `compile_css` turns an imported `.css` into JS: imports for
+its `@import`s first, `define_global_styles(key, rules)`, `define_root_vars` for its `:root`
+variables, and for a `*.module.css` a default export of its renamed classes. The Node hook
+(`register.ts`), the bin's Bun plugin, `build.ts` and `scripts/web.ts` all load `.css` through it;
+`hot.ts`'s `reload_stylesheet` re-registers an edited sheet without remounting.
 
 **Media at runtime.** A rule whose queries do not hold against `current_viewport()` is skipped but
 still sets `media_read`, which makes the node `uses_media` and a member of `media_nodes` (an `<svg>`
@@ -882,8 +904,8 @@ reads an unset variable with no fallback is unset itself, and so is every member
 CSS. The commit's sweep skips nodes that are no longer live, because after a hot reload that is the
 outgoing tree, which would be restyled against the new variables and reported for each one the edit
 removed. `root_media` has `on_viewport` cascade again when a query's answer changes. What a browser
-honours and a window can't is refused at compile time, naming the file: a property in `:root` that is
-no variable, and `:root` with anything attached.
+honours and a window can't is refused at compile time, naming the file. A property in `:root` that
+is no variable styles the root element, and `:root.x` is an ordinary rule keyed `html`.
 
 **Scoped variables.** A variable declared on an element is that element's and its descendants', as a
 custom property inherits in a browser. A class rule carries its declarations as `vars` (named
