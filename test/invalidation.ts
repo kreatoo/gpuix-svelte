@@ -69,6 +69,6 @@ check('and back', [names(run.ids), color('leaf')], [['leaf'], null]);
 run = counted(() => api.swap_cells());
 check('a reorder no rule reads the order of restyles nothing', [run.ids, run.restyles], [[], 0]);
 run = counted(() => api.to_front('b'));
-check('one a `+` rule reads leaves both moved elements styled for their new neighbours', [by_test_id('li-b')?.style.marginTop ?? null, by_test_id('li-a')?.style.marginTop], [null, 1]);
+check('one a `+` rule reads restyles both elements whose neighbour changed, for their new neighbours', [['li-a', 'li-b'].every((id) => names(run.ids).includes(id)), by_test_id('li-b')?.style.marginTop ?? null, by_test_id('li-a')?.style.marginTop], [true, null, 1]);
 
 finish('invalidation', 16);
