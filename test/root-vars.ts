@@ -39,11 +39,11 @@ check('a :root rule under @media carries its query', code.includes('{"vars":{"ga
 
 const refused = compile_warnings.filter((w) => w.includes('has no GPUI equivalent'));
 check('a property in :root styles the window\'s root element, as `<html>` would be', [refused.some((w) => w.includes('`:root { color }`')), sheet.includes('"sel":":root","pseudo":null,"style":{"color":"red"}}')], [false, true]);
-check('so is a :root with anything attached, naming set_css_vars()', refused.some((w) => w.includes('`:root.dark`') && w.includes('set_css_vars()')), true);
+check('a :root with a class is a rule like any other, matching once set_html_attribute() gives <html> the class', [refused.some((w) => w.includes('`:root.dark`')), sheet.includes('"sel":".dark:root","pseudo":null,"style":{},"vars":{"surface":"#ffffff"}')], [false, true]);
 check('a variable on a class is that element\'s, and stays in its rule', [refused.some((w) => w.includes('.scoped')), sheet.includes('"css":"margin: var(--local, 7px); opacity: 0.5","vars":{"local":"2px"}')], [false, true]);
 check('and a query a window cannot answer, as around any rule', refused.some((w) => w.includes('`@media (prefers-color-scheme: dark)`')), true);
-check('nothing else was, and each refusal names the file', [refused.length, refused.every((w) => w.includes(FIXTURE))], [2, true]);
-check('a refused rule ships nowhere', [code.includes('#ffffff'), code.includes('#eeeeee')], [false, false]);
+check('nothing else was, and each refusal names the file', [refused.length, refused.every((w) => w.includes(FIXTURE))], [1, true]);
+check('a refused rule ships nowhere', code.includes('#eeeeee'), false);
 check('the class half of a selector list declares for the class, beside the rule that reads it', [sheet.includes('"sel":".listed","pseudo":null,"style":{},"vars":{"listed":"3px"}'), sheet.includes('"sel":".listed","pseudo":null,"css":"border-width: var(--listed)"')], [true, true]);
 
 const call = (source: string, path = 'App.svelte', hot = false) => /\$define_root_vars\((".*)\);/.exec(compile_source(source, path, 'gpuix-svelte/renderer', () => {}, hot))?.[1] ?? null;

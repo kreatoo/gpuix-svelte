@@ -18,6 +18,7 @@ export {
 	set_auto_commit,
 	dispatch,
 	set_css_vars,
+	set_html_attribute,
 	set_keyboard_focus_dim,
 	on_window_key,
 	on_selection_change,

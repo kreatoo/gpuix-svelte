@@ -1293,6 +1293,40 @@ export function define_global_styles(file: string, rules: SheetRule[]) {
 	sheets_changed();
 }
 
+/**
+ * Sets an attribute (`class` too) on the `<html>` a window has none of, so `html[data-theme='dark'] .x`,
+ * `:root.dark { --surface: ... }` and the like match as they do once an app sets one on `document.documentElement`.
+ * `null` removes it. What a rule reads it for restyles at the next commit.
+ */
+export function set_html_attribute(name: string, value: string | null) {
+	const attrs = HTML_NODE.attrs;
+	const before = attrs[name];
+	if (value === null) {
+		if (!(name in attrs)) return;
+		delete attrs[name];
+	} else {
+		if (before === value) return;
+		attrs[name] = value;
+	}
+	if (root_node === null) return;
+	const deps = get_index().deps;
+	const root = root_node;
+	for (const key of attr_keys(name, before, value ?? undefined)) {
+		for (const [path, rule_keys] of deps.get(key) ?? []) {
+			const visit = (n: ShadowNode) => {
+				if (!stale.has(n) && [...rule_keys].some((k) => has_key(n, k))) restyle_later(n);
+			};
+			// `<html>` holds the root element and nothing else: its rules style that element, and a step down lands on it.
+			if (path === '') visit(root);
+			else if (path[0] === 'c') walk(root, path, 1, visit);
+			else if (path[0] === 'd') {
+				walk(root, path, 1, visit);
+				walk(root, path, 0, visit);
+			}
+		}
+	}
+}
+
 /** A sheet that arrives once the tree is up (a lazy import, a reload) restyles what is live at the next commit. */
 function sheets_changed() {
 	if (root_node !== null) mark_dirty();

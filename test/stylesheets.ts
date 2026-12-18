@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 import { check, finish } from 'gpuix-svelte/test';
 import { compile_css } from '../src/compile.ts';
 import { reload_stylesheet } from '../src/hot.ts';
-import { inspect_styles, style_of } from '../src/renderer.ts';
+import { inspect_styles, reset_style_counters, set_html_attribute, style_counters, style_of } from '../src/renderer.ts';
 import type { ShadowNode } from '../src/types.ts';
 import { mount_fake } from './fake-native.ts';
 
@@ -50,6 +50,21 @@ const color = (n: ShadowNode) => (style_of(n)?.color as string | undefined)?.toL
 
 check('GPUI: body is the window\'s root element', color(root), '#313131');
 for (const [name, { node, expect }] of cases) check(`GPUI: ${name}`, color(node), expect);
+
+// --- <html>'s attributes ---------------------------------------------------------------
+const title = cases.get('a global class')!.node;
+const accent = cases.get('a variable from an @imported :root')!.node;
+reset_style_counters();
+set_html_attribute('data-theme', 'dark');
+settle();
+check('an attribute on <html> restyles what a rule reads it for, and only that', [color(title), style_counters().restyles], ['#3a3a3a', 1]);
+set_html_attribute('class', 'dark');
+settle();
+check('and a class on <html> switches a :root.dark palette', color(accent), '#3b3b3b');
+set_html_attribute('data-theme', null);
+set_html_attribute('class', null);
+settle();
+check('removing them gives both back', [color(title), color(accent)], ['#323232', '#303030']);
 
 // --- a sheet loaded later, then edited -------------------------------------------------
 const tmp = new URL('./.stylesheets-tmp/', import.meta.url);
@@ -116,4 +131,4 @@ if (chrome === undefined || process.versions.bun) {
 	}
 }
 
-finish('stylesheets', 7 + cases.size + dom_checks);
+finish('stylesheets', 10 + cases.size + dom_checks);

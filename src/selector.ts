@@ -435,13 +435,14 @@ function compile_inner(complex: AST.CSS.ComplexSelector, ctx: Ctx): { sel: Compl
 	return { sel: { s: compounds, j: joins }, spec: pack(spec), state, el };
 }
 
-/** The key a rule is indexed by: its subject's id, else a class (not Svelte's scope class when another is there), else its tag, else `*`. */
+/** The key a rule is indexed by: `html` for a rule only `<html>` matches, else its subject's id, else a class (not Svelte's scope class when another is there), else its tag, else `*`. */
 function index_key(subject: Compound, scope: string | null): string {
+	// Only `<html>` matches these, and it is tried for the root element alone, whatever else the compound tests.
+	if (subject.t === 'html' || subject.p?.some((test) => test.k === 'root')) return 'html';
 	if (subject.id !== undefined) return `#${subject.id}`;
 	const classes = subject.c ?? [];
 	const own = classes.find((name) => name !== scope && !name.startsWith('svelte-'));
 	if (own !== undefined) return `.${own}`;
-	if (subject.p?.some((test) => test.k === 'root')) return 'html';
 	if (subject.t !== undefined) return subject.t;
 	// Svelte's scope class is on every element of the component, which is still fewer than every element.
 	if (classes.length > 0) return `.${classes[0]}`;
@@ -534,12 +535,6 @@ export function compile_complex(complex: AST.CSS.ComplexSelector, scope: string 
 		const { sel, spec, state, el } = compile_inner(complex, { top: true, nesting });
 		if (state !== null && el !== null) {
 			refuse(`state-pseudo-element:${state}`, `GPUI's \`:${state}\` would follow the box drawn for the \`::${el}\`, not its element; style the element's \`:${state}\` and the \`::${el}\` apart`);
-		}
-		for (const c of sel.s) {
-			const html = c.t === 'html' || c.p?.some((test) => test.k === 'root');
-			if (html && (c.c || c.a || c.id !== undefined)) {
-				refuse('pseudo-class:root', 'a window has no `<html>` to carry a class or an attribute, so this never matches; set_css_vars() switches variables at runtime');
-			}
 		}
 		const deps = collect_deps(sel, '', []);
 		const unique = [...new Map(deps.map((dep) => [dep.join('\u0000'), dep])).values()];

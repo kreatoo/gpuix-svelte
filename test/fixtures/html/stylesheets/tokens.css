@@ -1,3 +1,6 @@
 :root {
 	--accent: #303030;
 }
+:root.dark {
+	--accent: #3b3b3b;
+}

@@ -19,3 +19,6 @@ body {
 .g-important {
 	color: #343434 !important;
 }
+html[data-theme='dark'] .g-title {
+	color: #3a3a3a;
+}
