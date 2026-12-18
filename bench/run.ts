@@ -90,6 +90,8 @@ interface Phase {
 }
 interface Result {
 	first_paint_ms: number;
+	/** The svelte side: from render() to its return, the window open and the tree mounted. */
+	mount_ms: number;
 	startup_ms: number;
 	idle: Phase;
 	scroll: Phase;
@@ -191,6 +193,7 @@ rows.push({ measure: 'restyle sibling: elements restyled per toggle', reference:
 rows.push({ measure: 'restyle root: elements restyled per toggle', reference: NaN, svelte: restyled('root'), limit: 1 + ROWS * CELLS, unit: 'count' });
 const first_ref = pick(reference, (r) => r.result.first_paint_ms);
 rows.push({ measure: 'first paint (window open to painted)', reference: first_ref, svelte: pick(svelte, (r) => r.result.first_paint_ms), limit: first_ref * 1.1, unit: 'ms' });
+rows.push({ measure: 'of which render() opening the window and mounting', reference: NaN, svelte: pick(svelte, (r) => r.result.mount_ms), limit: NaN, unit: 'ms', info: true });
 rows.push({ measure: 'JS runtime start and module load (before render)', reference: NaN, svelte: pick(svelte, (r) => r.result.startup_ms), limit: NaN, unit: 'ms', info: true });
 if (process.platform === 'darwin') {
 	// The reference's whole malloc is GPUI's; the svelte side's less what the runtime held before the window.
@@ -200,6 +203,10 @@ if (process.platform === 'darwin') {
 	rows.push({ measure: 'memory, physical footprint', reference: pick(reference, (r) => r.memory.footprint ?? NaN), svelte: pick(svelte, (r) => r.memory.footprint ?? NaN), limit: NaN, unit: 'bytes', info: true });
 }
 rows.push({ measure: 'memory, JS heap used + external', reference: NaN, svelte: pick(svelte, (r) => r.result.js_memory.heap_used + r.result.js_memory.external), limit: NaN, unit: 'bytes', info: true });
+// A step with no frame within 250 ms has no sample: either nothing visible changed or the frame came late.
+const TOGGLES = 30;
+const missed = (r: Round) => r.result.scroll.missed + r.result.hover.missed + (['root', 'leaf', 'sibling'] as const).reduce((sum, name) => sum + TOGGLES - r.result.restyle[name].change_to_paint_ms.length, 0);
+rows.push({ measure: 'steps that drew no frame within 250 ms (scroll, hover, restyle)', reference: pick(reference, missed), svelte: pick(svelte, missed), limit: NaN, unit: 'count', info: true });
 const index = svelte[0].result.index;
 rows.push({ measure: `selector index entries (${index.rules} rules, 3,903 nodes)`, reference: NaN, svelte: index.entries + index.dep_entries, limit: NaN, unit: 'count', info: true });
 
@@ -216,8 +223,6 @@ const table = [
 ];
 console.log(`\n## gpuix-svelte vs the Rust reference (${rounds} rounds, medians)\n`);
 console.log(table.join('\n'));
-const missed = [...reference, ...svelte].reduce((sum, r) => sum + r.result.scroll.missed + r.result.hover.missed, 0);
-if (missed > 0) console.log(`\n${missed} scroll or hover steps drew no frame within 250 ms and have no sample.`);
 if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, `## gpuix-svelte vs the Rust reference\n\n${table.join('\n')}\n`, { flag: 'a' });
 if (values.json) writeFileSync(values.json, JSON.stringify({ rows, reference, svelte }, null, '\t'));
 if (failed > 0 && !values['report-only']) {

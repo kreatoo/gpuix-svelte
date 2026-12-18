@@ -65,13 +65,13 @@ proto.tick = function (this: GpuixRenderer) {
 };
 
 /** When the frame after the `after`th finished, or null when none came in time. */
-function frame_after(after: number): Promise<number | null> {
+function frame_after(after: number, timeout = FRAME_TIMEOUT): Promise<number | null> {
 	return new Promise((resolve) => {
 		const timer = setTimeout(() => {
 			const at = waiting.findIndex((w) => w.timer === timer);
 			if (at !== -1) waiting.splice(at, 1);
 			resolve(null);
-		}, FRAME_TIMEOUT);
+		}, timeout);
 		waiting.push({ after, resolve, timer });
 	});
 }
@@ -114,7 +114,9 @@ const api = render(Bench, { title: 'bench', width: 900, height: 700, titlebar: f
 	toggle_leaf(): void;
 	toggle_mark(): void;
 };
-const first = (frames > 0 ? performance.now() : await frame_after(0)) ?? NaN;
+// render() opens the window and mounts the tree before it returns; the first frame comes after.
+const rendered_at = performance.now();
+const first = (frames > 0 ? rendered_at : await frame_after(0, 10_000)) ?? NaN;
 const native = (await import('../src/renderer.ts')).get_native() as unknown as GpuixRenderer;
 await sleep(500);
 take_draws();
@@ -193,6 +195,7 @@ const result = {
 	startup_ms: render_at - waited,
 	module_load_ms: render_at - waited - loaded_at,
 	first_paint_ms: first - render_at,
+	mount_ms: rendered_at - render_at,
 	idle,
 	scroll,
 	hover,

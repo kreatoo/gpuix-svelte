@@ -157,12 +157,14 @@ fn build(node: &Node) -> AnyElement {
     if let Some(m) = s.margin_top {
         el = el.mt(px(m));
     }
-    if let Some(hover) = s.hover_background {
-        el = el.hover(move |style| style.bg(hover));
-    }
     let children = node.children.iter().map(build);
     if s.scroll_y {
         return el.id(node.id).overflow_y_scroll().children(children).into_any_element();
+    }
+    if let Some(hover) = s.hover_background {
+        // GPUI keeps an element's hover state, and redraws when the pointer enters or leaves it, only for an
+        // element with an id, which is how @gpuix/native builds every element too.
+        return el.id(node.id).hover(move |style| style.bg(hover)).children(children).into_any_element();
     }
     el.children(children).into_any_element()
 }

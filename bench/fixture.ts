@@ -40,7 +40,8 @@ const LAYOUT = [
 	'.list { display: flex; flex-direction: column; flex-grow: 1; overflow-y: scroll; }',
 	'.row { display: flex; flex-direction: row; gap: 4px; padding: 2px 8px; }',
 	'.cell { width: 40px; height: 16px; }',
-	'.on { color: #00ff00; }'
+	// Two classes, so it outranks the `.kN { color }` rule under test that comes after it.
+	'.cell.on { color: #00ff00; }'
 ];
 
 export function component(): string {
