@@ -150,6 +150,11 @@ check(
 	sanitize_svg('<svg><style>@im/**/port "http://evil.test/a.css"; @im\\70 ort "http://evil.test/b.css"; .a{fill:u\\72l(http://evil.test/c)} .b{content:"\\""}</style><path style="fill:u\\72 l(http://evil.test/d);stroke:red"/></svg>').markup,
 	'<svg xmlns="http://www.w3.org/2000/svg"><style>  .a{fill:none} .b{content:"\\""}</style><path style="fill:none;stroke:red"/></svg>'
 );
+check(
+	'an svg style loses image-set() and src(), which name a file without url()',
+	sanitize_svg('<svg><style>.a{fill:red;background:image-set("https://evil.test/a.png" 1x, url(https://evil.test/b.png) 2x)} .b{background:-webkit-image-set(\'https://evil.test/c.png\' 1x);stroke:blue} .c{mask:src("https://evil.test/d.svg")}</style><path style="fill:image-set(&quot;https://evil.test/e.png&quot; 1x)" /><rect fill="image-set(\'https://evil.test/f.png\' 1x)"/></svg>').markup,
+	'<svg xmlns="http://www.w3.org/2000/svg"><style>.a{fill:red;background:none} .b{background:none;stroke:blue} .c{mask:none}</style><path style="fill:none"/><rect/></svg>'
+);
 check('xml:base is dropped, so a #reference stays inside the drawing', sanitize_svg('<svg xml:base="file:///etc/passwd" xml:space="preserve"><use href="#a"/></svg>').markup, '<svg xml:space="preserve" xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>');
 check(
 	'an <svg> ends at its own close tag, whatever its style sheet or comments mention',
@@ -367,4 +372,4 @@ check('unmounting unsubscribes from the window', bind.snapshot().keys, ['k', 'Es
 check('and lets go of every node bind:this held', bind.row_ids(), [null, null, null]);
 rmSync(dir, { recursive: true, force: true });
 
-finish('preprocess', 61);
+finish('preprocess', 62);

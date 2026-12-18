@@ -216,7 +216,35 @@ const escape_attribute = (value: string) => escape_text(value).replace(/"/g, '&q
 
 /** A reference inside the drawing (`url(#id)`, `#id`) only: nothing that loads a file or a page. */
 const EXTERNAL_URL = /url\(\s*(?!['"]?#)[^)]*\)/gi;
-const HAS_EXTERNAL_URL = /url\(\s*(?!['"]?#)[^)]*\)/i;
+const HAS_EXTERNAL_URL = /url\(\s*(?!['"]?#)[^)]*\)|(?:^|[^\w-])(?:-webkit-)?image-set\s*\(|(?:^|[^\w-])src\s*\(/i;
+
+/** Functions that name a file with a bare string as well as with `url()`: `image-set("a.png" 1x)`, `src("a.png")`. */
+const STRING_URL_FUNCTION = /(?<![\w-])(?:-webkit-)?image-set\s*\(|(?<![\w-])src\s*\(/gi;
+
+/** `css` with each call to a function in STRING_URL_FUNCTION, through its matching `)`, replaced by `none`. */
+function drop_string_urls(css: string): string {
+	let out = '';
+	let from = 0;
+	STRING_URL_FUNCTION.lastIndex = 0;
+	for (let match = STRING_URL_FUNCTION.exec(css); match; match = STRING_URL_FUNCTION.exec(css)) {
+		let depth = 1;
+		let quote = '';
+		let i = STRING_URL_FUNCTION.lastIndex;
+		for (; i < css.length && depth > 0; i++) {
+			const c = css[i];
+			if (quote) {
+				if (c === '\\') i++;
+				else if (c === quote) quote = '';
+			} else if (c === '"' || c === "'") quote = c;
+			else if (c === '(') depth++;
+			else if (c === ')') depth--;
+		}
+		out += css.slice(from, match.index) + 'none';
+		from = i;
+		STRING_URL_FUNCTION.lastIndex = i;
+	}
+	return out + css.slice(from);
+}
 
 /**
  * CSS as its parser reads it, so a filter sees what will run: comments go (`@im/**\/port`), and escapes that spell a
@@ -231,7 +259,9 @@ function css_plain(css: string): string {
 
 /** A style sheet or `style` attribute inside an SVG, kept because a diagram's look is in it, without anything that would fetch. */
 function svg_css(css: string): string {
-	return css_plain(css).replace(/@import[^;]*;?/gi, '').replace(EXTERNAL_URL, 'none').replace(/expression\s*\(/gi, '');
+	return drop_string_urls(css_plain(css).replace(/@import[^;]*;?/gi, ''))
+		.replace(EXTERNAL_URL, 'none')
+		.replace(/expression\s*\(/gi, '');
 }
 
 export interface SvgMarkup {
