@@ -167,6 +167,9 @@ let commit_scheduled = false;
 
 const warned_tags = new Set<string>();
 
+/** Svelte deep-proxies a plain object put in `$state`, so a node a component holds would stop being itself; one with its own prototype is left alone, as a DOM node is. */
+const SHADOW_NODE: object = Object.freeze({});
+
 /**
  * Window-level key and selection events arrive on whatever id `setWindowKeyEvents` and
  * `setWindowSelectionChange` were given, so
@@ -252,7 +255,7 @@ function emit(op: Mutation) {
 }
 
 function node(kind: NodeKind, name: string, data: string): ShadowNode {
-	return {
+	return Object.assign(Object.create(SHADOW_NODE) as ShadowNode, {
 		kind,
 		name,
 		data,
@@ -272,7 +275,7 @@ function node(kind: NodeKind, name: string, data: string): ShadowNode {
 		last: null,
 		prev: null,
 		next: null
-	};
+	});
 }
 
 function link(parent: ShadowNode, child: ShadowNode, anchor: ShadowNode | null) {
