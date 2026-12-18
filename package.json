@@ -117,6 +117,7 @@
 		"test:reorder": "node bin/gpuix-svelte.js test/reorder.ts",
 		"test:smoke": "node bin/gpuix-svelte.js test/smoke.ts",
 		"test:autocommit": "node bin/gpuix-svelte.js test/autocommit.ts",
+		"compat": "node scripts/compat.ts",
 		"test:compile": "node bin/gpuix-svelte.js test/compile.ts",
 		"test:css": "node bin/gpuix-svelte.js test/css.ts",
 		"test:module": "node bin/gpuix-svelte.js test/module.ts",

@@ -10,7 +10,6 @@ import type {
 	AnchoredProps,
 	CodeProps,
 	DiffProps,
-	ElementType,
 	ImgProps,
 	MarkdownProps,
 	SvgProps,
@@ -23,6 +22,7 @@ import { build_style, declare_vars, define_css_vars, define_sheet_vars, flush_va
 import { media_active, media_changed, type Viewport } from './media.ts';
 import { to_gpui_event, WINDOW_KEY_EVENTS } from './events.ts';
 import { place_layer } from './layers.ts';
+import { GPUI_TAGS } from './tags.ts';
 import type {
 	ClassRule,
 	DismissLayer,
@@ -38,21 +38,6 @@ import type {
 	WindowKeyType,
 	WindowNative
 } from './types.ts';
-
-/** Anything not listed here degrades to `div`; that includes `canvas`, which native 0.11 lacks and would paint nothing for. */
-const GPUI_TAGS = set_of<Exclude<ElementType, 'canvas'>>()([
-	'div',
-	'text',
-	'img',
-	'svg',
-	'input',
-	'textarea',
-	'anchored',
-	'code',
-	'diff',
-	'markdown',
-	'virtual-list'
-]);
 
 /** Every element's props as native types them (`TextareaProps` holds `InputProps` and `HostProps`). */
 type NativeProps = TextareaProps | CodeProps | DiffProps | MarkdownProps | ImgProps | SvgProps | AnchoredProps | VirtualListProps;

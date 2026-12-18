@@ -1,0 +1,13 @@
+{
+	"commit": "649bc321b6281d036904ac4856b03e52b14d1327",
+	"headline": {
+		"components": 204,
+		"compile_errors": 64,
+		"selectors_refused": 966,
+		"at_rules_refused": 92,
+		"declarations_dropped": 1805,
+		"tags_unmapped": 1348,
+		"aria_dropped": 288,
+		"dom_api": 546
+	}
+}

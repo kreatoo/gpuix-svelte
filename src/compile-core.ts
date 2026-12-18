@@ -22,7 +22,7 @@ const PSEUDOS = new Map<string, Pseudo>([
  * One compound selector: classes, at most one tag, and `:hover`/`:active`/`:focus-visible`,
  * which map onto GPUI's native pseudo styles. There is no runtime to match anything else.
  */
-function compile_selector(complex: AST.CSS.ComplexSelector): Selector | null {
+export function compile_selector(complex: AST.CSS.ComplexSelector): Selector | null {
 	if (complex.children.length !== 1 || complex.children[0].combinator) return null;
 
 	const classes: string[] = [];
@@ -45,7 +45,7 @@ function compile_selector(complex: AST.CSS.ComplexSelector): Selector | null {
 }
 
 /** Svelte leaves a lone `:root` global in the DOM build, with or without `:global()` around it, so both spellings declare variables. */
-function is_root(complex: AST.CSS.ComplexSelector): boolean {
+export function is_root(complex: AST.CSS.ComplexSelector): boolean {
 	if (complex.children.length !== 1 || complex.children[0].combinator) return false;
 	const [only, ...rest] = complex.children[0].selectors;
 	if (rest.length > 0 || only?.type !== 'PseudoClassSelector') return false;
