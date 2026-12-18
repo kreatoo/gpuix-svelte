@@ -33,7 +33,8 @@ const warnings: string[] = [];
 const warn = console.warn;
 console.warn = (message) => warnings.push(String(message));
 inspect_styles(true);
-const Selectors = (await import('./fixtures/html/Selectors.svelte')).default;
+// Through a URL, so type checking stays out of a fixture written in HTML's attributes (test/fixtures/html/README.md).
+const Selectors = (await import(new URL('./fixtures/html/Selectors.svelte', import.meta.url).href)).default;
 const { native, root, settle } = await mount_fake(Selectors);
 console.warn = warn;
 check('every selector in the fixture compiles', warnings.filter((w) => w.includes('has no GPUI equivalent')), []);

@@ -3,6 +3,11 @@
 	for no rule (it inherits the root's); `data-before`/`data-after` give a generated box's text and colour, `text|colour`.
 	Inputs marked `data-focus` are focused first. test/selectors.ts holds GPUI's styles and a browser's computed styles to the same expectations.
 -->
+<script>
+	// Bound, so the compiler keeps the case-sensitive rule it would otherwise drop as never matching.
+	let mixed = $state('MiXeD');
+</script>
+
 <div class="root">
 	<!-- combinators -->
 	<div class="d1"><div><text data-case="descendant" data-expect="#010101">a</text></div></div>
@@ -33,7 +38,7 @@
 		<text data-f="rest-suffix" data-case="[attr$=v]" data-expect="#0a0a0a">a</text>
 		<text data-g="aamidaa" data-case="[attr*=v]" data-expect="#0b0b0b">a</text>
 		<text data-h="MiXeD" data-case="[attr=v i]" data-expect="#0c0c0c">a</text>
-		<text data-i="MiXeD" data-case="[attr=v] is case-sensitive" data-expect="none">a</text>
+		<text data-i={mixed} data-case="[attr=v] is case-sensitive" data-expect="none">a</text>
 	</div>
 
 	<!-- :not, :is, :where -->

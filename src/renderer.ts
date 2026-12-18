@@ -22,7 +22,7 @@ import { build_style, declare_vars, define_css_vars, define_sheet_vars, flush_va
 import { media_active, media_changed, type Viewport } from './media.ts';
 import { to_gpui_event, WINDOW_KEY_EVENTS } from './events.ts';
 import { place_layer } from './layers.ts';
-import { define_sheet, get_index, match_rules, NO_MATCH, sheets_version, type Entry, type Matched } from './cascade.ts';
+import { define_sheet, get_index, match_rules, NO_MATCH, sheets_version, take_changed_keys, type Entry, type Matched } from './cascade.ts';
 import type { MatchEnv, MatchNode } from './selector.ts';
 import { GPUI_TAGS } from './tags.ts';
 import type {
@@ -1484,6 +1484,7 @@ export function create_root(
 	root_base = style;
 	env.root = root;
 	styled_version = sheets_version();
+	take_changed_keys();
 
 	emit(['createElement', root.nativeId, 'div']);
 	// `html`, `:root` and `body` rules style the root element, over the style it starts with.
@@ -1518,9 +1519,12 @@ export function commit() {
 	if (styled_version !== sheets_version() && !remounting && root_node !== null) {
 		styled_version = sheets_version();
 		track_focus();
-		// A sheet loaded or reloaded: what it matches can be anywhere in the tree.
+		// A sheet loaded or reloaded: what its rules match, before or after, can be anywhere in the tree, and nothing else changed.
+		const keys = take_changed_keys();
+		const all = keys.has('*');
 		for (const n of by_id.values()) {
-			if (n.kind === 'element' && n.live) apply_style(n);
+			if (n.kind !== 'element' || !n.live) continue;
+			if (all || [...keys].some((key) => has_key(n, key))) apply_style(n);
 		}
 	}
 	if (vars_moved && !remounting) {

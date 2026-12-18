@@ -4,7 +4,7 @@
  */
 
 import { watch } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { render } from './render.ts';
 import { set_remounting } from './renderer.ts';
@@ -12,6 +12,16 @@ import type { AnyComponent, RenderOptions } from './types.ts';
 
 // Set by `plugin.ts`, since Bun keys ES modules by path alone and the `?v=N` below reaches nothing there.
 const INVALIDATE = Symbol.for('gpuix-svelte.invalidate');
+const INVALIDATE_CSS = Symbol.for('gpuix-svelte.invalidate-css');
+
+/**
+ * Evaluates a `.css` file again: its sheet is defined anew in the place it had in the cascade, and the next commit
+ * restyles the live tree against it, with nothing remounted and no component state lost.
+ */
+export async function reload_stylesheet(file: string, version: number): Promise<void> {
+	(globalThis as Record<symbol, ((path: string) => void) | undefined>)[INVALIDATE_CSS]?.(file);
+	await import(`${pathToFileURL(file).href}?v=${version}`);
+}
 
 /** The newest `url` and the components under it, for the caller to mount next; `.svelte.ts` modules keep their single instance. */
 export async function import_fresh(url: URL, version: number): Promise<Record<string, unknown>> {
@@ -26,9 +36,10 @@ export async function import_fresh(url: URL, version: number): Promise<Record<st
 }
 
 /** What a change under the entry's directory calls for; `compile.ts` never busts a package's specifiers, so a remount there would load the same code. */
-export function on_change(file: string): 'remount' | 'restart' | null {
+export function on_change(file: string): 'remount' | 'restart' | 'restyle' | null {
 	if (/(^|[\\/])node_modules[\\/]/.test(file)) return null;
 	if (/\.[jt]s$/.test(file)) return 'restart';
+	if (file.endsWith('.css')) return 'restyle';
 	return file.endsWith('.svelte') ? 'remount' : null;
 }
 
@@ -62,6 +73,11 @@ export async function render_hot(entry: string | URL, options: RenderOptions = {
 				stale.add(file);
 				console.warn(`[gpuix-svelte] ${file} changed — modules load once per process, restart to pick it up`);
 			}
+			return;
+		}
+		if (change === 'restyle') {
+			// Only the sheet: the tree stays mounted, and the next commit restyles it.
+			reload_stylesheet(join(dirname(path), file), ++version).catch((err) => console.error('[gpuix-svelte] reload failed:', (err as Error).message));
 			return;
 		}
 		if (change !== 'remount') return;

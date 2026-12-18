@@ -70,16 +70,33 @@ function from_class_rule(rule: ClassRule | SheetRule): SheetRule {
 	} as SheetRule;
 }
 
+/** The index keys of the rules sheets added or dropped since the renderer last asked: what it has to restyle. */
+let changed_keys = new Set<string>();
+
+/** What `sheets_version()` moving past the renderer's covers, emptied for the next change. */
+export function take_changed_keys(): ReadonlySet<string> {
+	const keys = changed_keys;
+	changed_keys = new Set();
+	return keys;
+}
+
 /** A sheet keeps its place in the cascade when it is defined again, as a hot reload does. */
 export function define_sheet(id: string, rules: Array<ClassRule | SheetRule>, global: boolean) {
 	const existing = sheets.get(id);
-	sheets.set(id, { seq: existing?.seq ?? next_seq++, global, rules: rules.map(from_class_rule) });
+	const compiled = rules.map(from_class_rule);
+	// A sheet defined again (a reload) restyles what its old rules matched and what its new ones do, and nothing else.
+	for (const rule of existing?.rules ?? []) changed_keys.add(rule.key);
+	for (const rule of compiled) changed_keys.add(rule.key);
+	sheets.set(id, { seq: existing?.seq ?? next_seq++, global, rules: compiled });
 	index = null;
 	version++;
 }
 
 export function forget_sheet(id: string) {
-	if (!sheets.delete(id)) return;
+	const existing = sheets.get(id);
+	if (!existing) return;
+	for (const rule of existing.rules) changed_keys.add(rule.key);
+	sheets.delete(id);
 	index = null;
 	version++;
 }
