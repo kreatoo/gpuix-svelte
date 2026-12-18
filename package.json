@@ -78,6 +78,7 @@
 		"demo:web": "bun scripts/web.ts",
 		"demo:cross": "node bin/gpuix-svelte.js examples/cross-target/main.ts",
 		"demo:dom": "node scripts/dom.ts",
+		"bench": "node bench/run.ts",
 		"demo:ui": "node bin/gpuix-svelte.js packages/ui/showcase/main.ts",
 		"demo:ui-app": "node bin/gpuix-svelte.js examples/ui-app/main.ts",
 		"demo:ui-dom": "node scripts/dom.ts --root packages/ui/showcase",

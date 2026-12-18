@@ -1,0 +1,22 @@
+# The benchmark's reference: the fixture tree drawn by a plain GPUI app, on the GPUI fork @gpuix/native
+# 0.11.0 is built from, with the styles hard-coded from bench/.out/resolved.json. No JS, no selector
+# matching. bench/run.ts builds and runs it beside the gpuix-svelte version.
+[package]
+name = "gpuix-bench-reference"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The `zed` submodule of remorses/gpuix at the @gpuix/native@0.11.0 tag.
+gpui = { git = "https://github.com/remorses/zed.git", rev = "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3", default-features = false, features = ["font-kit", "profiler"] }
+gpui_platform = { git = "https://github.com/remorses/zed.git", rev = "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3", default-features = false, features = ["font-kit"] }
+serde_json = "1"
+
+# As @gpuix/native: macOS without gpui's default features.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_macos = { git = "https://github.com/remorses/zed.git", rev = "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3", default-features = false, features = ["font-kit"] }
+
+[profile.release]
+# As @gpuix/native's own release build.
+debug = false

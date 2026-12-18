@@ -66,3 +66,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 test/.selectors-tmp
 test/.stylesheets-tmp
 test/.stylesheets-dom
+
+# the benchmark's generated fixture and the reference app's build
+bench/.out
+bench/reference/target

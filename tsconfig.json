@@ -16,6 +16,6 @@
 		"skipLibCheck": true
 	},
 	"svelteOptions": { "namespace": "gpuixHTML" },
-	"include": ["types", "src", "bin", "scripts", "test", "examples", "playground", "packages"],
-	"exclude": ["**/node_modules", "test/.samples-tmp", "test/.hot-tmp", "test/.bundle-tmp", "test/.dom-tmp", "test/.ui-tmp", "test/.linked-tmp", "test/.linux-icon-tmp", "test/.compat-tmp", "test/fixtures/html", "dist", "lib", "starter", "packages/*/template", "packages/*/lib", "src/components/dom"]
+	"include": ["types", "src", "bin", "scripts", "test", "bench", "examples", "playground", "packages"],
+	"exclude": ["**/node_modules", "bench/.out", "bench/reference", "test/.samples-tmp", "test/.hot-tmp", "test/.bundle-tmp", "test/.dom-tmp", "test/.ui-tmp", "test/.linked-tmp", "test/.linux-icon-tmp", "test/.compat-tmp", "test/fixtures/html", "dist", "lib", "starter", "packages/*/template", "packages/*/lib", "src/components/dom"]
 }
