@@ -109,6 +109,8 @@ jobs:
       - run: npm run bun:test:docs
       - run: npm run test:compile
       - run: npm run bun:test:compile
+      - run: npm run test:invalidation
+      - run: npm run bun:test:invalidation
       - run: npm run test:preprocess
       - run: npm run bun:test:preprocess
       - run: npm run test:fonts

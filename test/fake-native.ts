@@ -3,6 +3,7 @@
  * run on Linux too, whose prebuild has no `TestGpuixRenderer`: what the renderer sends is what these tests check.
  */
 
+import { mount, flushSync, type Component } from 'svelte';
 import type { GpuiStyle, Mutation, NativeSink } from '../src/types.ts';
 
 export interface FakeNode {
@@ -95,4 +96,30 @@ export class FakeNative implements NativeSink {
 		if (at === -1) parent.children.push(child);
 		else parent.children.splice(at, 0, child);
 	}
+}
+
+/** Mounts a component on a `FakeNative` the way `mount_headless` does on a test window, and settles it. */
+export async function mount_fake<Props extends Record<string, unknown>>(Component: Component<Props>, props: Props = {} as Props) {
+	const { default: renderer, set_native, create_root, commit } = await import('../src/renderer.ts');
+	const native = new FakeNative();
+	set_native(native);
+	const root = create_root();
+	const anchor = renderer.createComment('');
+	renderer.insert(root, anchor, null);
+	const component = mount(Component, { renderer, target: root, anchor, props });
+	const settle = () => {
+		flushSync();
+		commit();
+	};
+	settle();
+	/** Every `setStyle` the next `settle()` ships, by native id. */
+	const restyled_by = (change: () => void): number[] => {
+		native.keep_log = true;
+		native.log = [];
+		change();
+		settle();
+		native.keep_log = false;
+		return native.log.filter((op) => op[0] === 'setStyle').map((op) => op[1] as number);
+	};
+	return { native, root, component, settle, restyled_by };
 }

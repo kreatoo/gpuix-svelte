@@ -464,8 +464,12 @@ function compound_deps(c: Compound, path: string, out: Dep[]) {
 	const keys: string[] = [];
 	if (c.t !== undefined) keys.push(`t:${c.t}`);
 	if (c.id !== undefined) keys.push(`i:${c.id}`);
-	for (const name of c.c ?? []) keys.push(`c:${name}`);
 	for (const test of c.a ?? []) keys.push(`a:${test.n}`);
+	// Svelte's scope class is on every element of the component and never comes or goes, so it tells nothing apart while
+	// the compound names anything else, and keying on it would tie the rule to every element there.
+	const classes = c.c ?? [];
+	const own = classes.filter((name) => !name.startsWith('svelte-'));
+	for (const name of keys.length > 0 || own.length > 0 ? own : classes) keys.push(`c:${name}`);
 	if (keys.length === 0) keys.push('*');
 	for (const key of keys) out.push([key, path]);
 	for (const test of c.p ?? []) {

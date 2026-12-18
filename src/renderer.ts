@@ -545,8 +545,8 @@ function focus_moved(target: ShadowNode, gained: boolean) {
 	if (gained) env.focused = target;
 	else if (env.focused === target) env.focused = null;
 	if (env.focused === before) return;
-	if (before) invalidate(before, ['focus']);
-	if (env.focused) invalidate(env.focused as ShadowNode, ['focus']);
+	if (before) invalidate(before, ['focus'], true);
+	if (env.focused) invalidate(env.focused as ShadowNode, ['focus'], true);
 }
 
 /** Restyles the element at the next commit, once however many changes asked for it. */
@@ -557,24 +557,123 @@ function restyle_later(n: ShadowNode) {
 	mark_dirty();
 }
 
+/** Whether `n` is in the bucket a rule with this index key sits in, which every rule that can match it does. */
+function has_key(n: ShadowNode, key: string): boolean {
+	switch (key[0]) {
+		case '*':
+			return true;
+		case '.':
+			return classes_of(n).has(key.slice(1));
+		case '#':
+			return n.attrs.id === key.slice(1);
+		default:
+			if (key === 'html') return n === root_node;
+			return (n === root_node ? 'body' : n.name.toLowerCase()) === key;
+	}
+}
+
+const element_parent = (n: ShadowNode) => (n.parent !== null && n.parent.kind === 'element' ? n.parent : null);
+
+function prev_sibling_element(n: ShadowNode) {
+	for (let s = n.prev; s; s = s.prev) if (s.kind === 'element') return s;
+	return null;
+}
+
+function next_sibling_element(n: ShadowNode) {
+	for (let s = n.next; s; s = s.next) if (s.kind === 'element') return s;
+	return null;
+}
+
+function each_child_element(n: ShadowNode, visit: (c: ShadowNode) => void) {
+	for (let c = n.first; c; c = c.next) if (c.kind === 'element') visit(c);
+}
+
+function each_descendant(n: ShadowNode, visit: (c: ShadowNode) => void) {
+	for (let c = n.first; c; c = c.next) {
+		if (c.kind !== 'element') continue;
+		visit(c);
+		each_descendant(c, visit);
+	}
+}
+
+/** Visits what `path` (steps as `selector.ts` names them) reaches from `n`, the subjects of the rules that depend on `n` there. */
+function walk(n: ShadowNode, path: string, at: number, visit: (n: ShadowNode) => void) {
+	if (at === path.length) {
+		visit(n);
+		return;
+	}
+	const next = (m: ShadowNode) => walk(m, path, at + 1, visit);
+	switch (path[at]) {
+		case 'd':
+			each_descendant(n, next);
+			break;
+		case 'c':
+			each_child_element(n, next);
+			break;
+		case 'x': {
+			const s = next_sibling_element(n);
+			if (s) next(s);
+			break;
+		}
+		case 'n':
+			for (let s = next_sibling_element(n); s; s = next_sibling_element(s)) next(s);
+			break;
+		case 'y': {
+			const s = prev_sibling_element(n);
+			if (s) next(s);
+			break;
+		}
+		case 'b':
+			for (let s = prev_sibling_element(n); s; s = prev_sibling_element(s)) next(s);
+			break;
+		case 'p': {
+			const parent = element_parent(n);
+			if (parent) next(parent);
+			break;
+		}
+		case 's':
+			next(n);
+		// falls through
+		case 'a':
+			for (let a = element_parent(n); a; a = element_parent(a)) next(a);
+			break;
+	}
+}
+
 /**
- * Something about `el` that selectors read changed (`keys`, as `selector.ts` names them): restyles what a rule that
- * reads it can match differently now. The element's own restyle is its caller's.
+ * Something about `el` that selectors read changed (`keys`, as `selector.ts` names them): restyles each element that
+ * a rule depending on it there can now match differently, and nothing else. `changed` says `el` itself is what changed
+ * (an attribute), so a rule on it restyles it whatever it is keyed by, its keys being what moved.
  */
-function invalidate(el: ShadowNode, keys: Iterable<string>) {
+function invalidate(el: ShadowNode, keys: Iterable<string>, changed = false) {
 	if (root_node === null) return;
 	const deps = get_index().deps;
+	if (deps.size === 0) return;
+	// path -> the index keys of the rules there, so each path is walked once however many keys reach it.
+	const paths = new Map<string, Set<string>>();
 	for (const key of keys) {
-		const paths = deps.get(key);
-		if (!paths) continue;
-		for (const path of paths.keys()) {
-			if (path === '') restyle_later(el);
-			else {
-				styled_version = -1;
-				mark_dirty();
-				return;
-			}
+		const found = deps.get(key);
+		if (!found) continue;
+		for (const [path, rule_keys] of found) {
+			const into = paths.get(path);
+			if (into) for (const k of rule_keys) into.add(k);
+			else paths.set(path, new Set(rule_keys));
 		}
+	}
+	for (const [path, rule_keys] of paths) {
+		if (path === '' && changed) {
+			restyle_later(el);
+			continue;
+		}
+		walk(el, path, 0, (n) => {
+			if (stale.has(n)) return;
+			for (const key of rule_keys) {
+				if (has_key(n, key)) {
+					restyle_later(n);
+					return;
+				}
+			}
+		});
 	}
 }
 
@@ -597,14 +696,45 @@ function attr_keys(name: string, before: unknown, after: unknown): string[] {
 
 /** The keys an element is matched by, for what its arrival or departure changes around it. */
 function element_keys(el: ShadowNode): string[] {
-	const keys = ['*', `t:${el.name.toLowerCase()}`];
+	const keys = ['*', `t:${el === root_node ? 'body' : el.name.toLowerCase()}`];
 	for (const c of classes_of(el)) keys.push(`c:${c}`);
 	for (const name in el.attrs) keys.push(`a:${name.toLowerCase()}`);
 	if (typeof el.attrs.id === 'string') keys.push(`i:${el.attrs.id}`);
 	return keys;
 }
 
-/** `n` arrived under `parent`, or is about to leave it: what reads its siblings, its parent or what it holds may change. */
+/** Only the steps that leave `n`'s own subtree: what it holds is styled by its own materialize, or by the move that carries it. */
+function invalidate_outward(el: ShadowNode, keys: Iterable<string>) {
+	const deps = get_index().deps;
+	const outward = new Map<string, Set<string>>();
+	for (const key of keys) {
+		const found = deps.get(key);
+		if (!found) continue;
+		for (const [path, rule_keys] of found) {
+			if (path === '' || path[0] === 'd' || path[0] === 'c') continue;
+			const into = outward.get(path);
+			if (into) for (const k of rule_keys) into.add(k);
+			else outward.set(path, new Set(rule_keys));
+		}
+	}
+	for (const [path, rule_keys] of outward) {
+		walk(el, path, 0, (n) => {
+			if (n === el || stale.has(n)) return;
+			for (const key of rule_keys) {
+				if (has_key(n, key)) {
+					restyle_later(n);
+					return;
+				}
+			}
+		});
+	}
+}
+
+/**
+ * `n` arrived under its parent, or is about to leave it: what reads `n` from beside or above it, which element comes
+ * first, last or right before another there, and whether the parent is empty may all change. Called before `n`
+ * leaves and after it arrives, so the siblings it had and the ones it has are both seen.
+ */
 function invalidate_around(n: ShadowNode) {
 	if (root_node === null || n.kind === 'comment' || n.kind === 'fragment') return;
 	const parent = n.parent;
@@ -613,8 +743,25 @@ function invalidate_around(n: ShadowNode) {
 		return;
 	}
 	if (get_index().deps.size === 0) return;
-	invalidate(n, [...element_keys(n), 'first', 'last', 'nth', 'adj', 'adjn', 'empty']);
+	invalidate_outward(n, element_keys(n));
+	const before = prev_sibling_element(n);
+	const after = next_sibling_element(n);
+	// The element after `n` has a different one right before it, and the one before has a different one after it.
+	if (after) invalidate(after, before === null ? ['adj', 'first', 'nth'] : ['adj', 'nth']);
+	if (before) invalidate(before, after === null ? ['adjn', 'last', 'nth'] : ['adjn', 'nth']);
+	// An `:nth-child()` counts every sibling, and one arriving or leaving moves the count of each after it, and the `-last-` count of each before.
+	if (get_index().deps.has('nth')) {
+		for (let s = after && next_sibling_element(after); s; s = next_sibling_element(s)) invalidate(s, ['nth']);
+		for (let s = before && prev_sibling_element(before); s; s = prev_sibling_element(s)) invalidate(s, ['nth']);
+	}
 	if (parent && parent.kind === 'element') invalidate(parent, ['empty']);
+}
+
+/** A subtree moved under another parent: whatever its elements match through their ancestors may differ now. */
+function restyle_tree(n: ShadowNode) {
+	if (n.kind !== 'element') return;
+	restyle_later(n);
+	each_descendant(n, restyle_later);
 }
 
 /**
@@ -761,6 +908,12 @@ const rewrap_beside = (prev: ShadowNode | null, next: ShadowNode | null) => {
 	rewrap(real_sibling(next, 'next'));
 };
 
+/** An element with no attributes still takes a rule keyed by its tag or by none, as a global sheet's are. */
+function bare_rules(n: ShadowNode) {
+	const idx = get_index();
+	return n === root_node || idx.any.length > 0 || idx.tags.has(n.name.toLowerCase());
+}
+
 /** Idempotent. */
 function materialize(n: ShadowNode) {
 	if (n.kind === 'comment' || n.kind === 'fragment') return;
@@ -790,7 +943,7 @@ function materialize(n: ShadowNode) {
 		by_id.set(n.nativeId, n);
 		emit(['createElement', n.nativeId, map_tag(n.name)]);
 
-		if (Object.keys(n.attrs).length > 0 || hitbox_root(n) !== null) apply_style(n);
+		if (Object.keys(n.attrs).length > 0 || hitbox_root(n) !== null || bare_rules(n)) apply_style(n);
 		for (const key of Object.keys(n.attrs)) {
 			if (STYLE_ATTRS.has(key) || RENDERER_ATTRS.has(key)) continue;
 			apply_prop(n, key, n.attrs[key]);
@@ -894,9 +1047,10 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 		// builds on it), so it must round-trip byte for byte.
 		const before = el.attrs[key];
 		el.attrs[key] = value;
-		if (el.live && key !== 'style') invalidate(el, attr_keys(key, before, value));
+		if (el.live && key !== 'style') invalidate(el, attr_keys(key, before, value), true);
 
-		if (STYLE_ATTRS.has(key)) apply_style(el);
+		// A live element's class change restyles through the rules that name the class, at the next commit.
+		if (STYLE_ATTRS.has(key) && !(key === 'class' && el.live && root_node !== null)) apply_style(el);
 		else if (key === 'portal') reparent(el);
 		else if (RENDERER_ATTRS.has(key)) restyle_subtree(el);
 		else {
@@ -910,9 +1064,9 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 		if (!(name in el.attrs)) return;
 		const before = el.attrs[name];
 		delete el.attrs[name];
-		if (el.live && name !== 'style') invalidate(el, attr_keys(name, before, undefined));
+		if (el.live && name !== 'style') invalidate(el, attr_keys(name, before, undefined), true);
 
-		if (STYLE_ATTRS.has(name)) apply_style(el);
+		if (STYLE_ATTRS.has(name) && !(name === 'class' && el.live && root_node !== null)) apply_style(el);
 		else if (name === 'portal') reparent(el);
 		else if (RENDERER_ATTRS.has(name)) restyle_subtree(el);
 		else {
@@ -979,7 +1133,10 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 			invalidate_around(n);
 			pending_destroy.delete(n); // resurrected before the next commit
 			// Before `materialize`: the native nodes it kept have styles resolved against the variables of the ancestors it had, and the ones made now read the new.
-			if (from !== parent && (n.nativeId !== null || is_boxless(n))) restyle_readers(n);
+			if (from !== parent && (n.nativeId !== null || is_boxless(n))) {
+				restyle_readers(n);
+				restyle_tree(n);
+			} else if (n.nativeId !== null) restyle_later(n);
 			materialize(n);
 			attach(n); // GPUI reparents on insertBefore/appendChild
 			attach_portals();

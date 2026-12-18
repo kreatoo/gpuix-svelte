@@ -21,9 +21,9 @@ console.warn = warn;
 const refused = warnings.filter((w) => w.includes('has no GPUI equivalent'));
 check('the sheet registers under the scope class', /\$define_styles\("svelte-[a-z0-9]+"/.test(code), true);
 check('a descendant selector is accepted', refused.some((w) => w.includes('.title')), false);
-check('a pseudo-class named like an Object.prototype key is refused', refused.some((w) => /`\.btn\.svelte-[a-z0-9]+:constructor`/.test(w)), true);
-check('so is a second GPUI state on one selector', refused.some((w) => /`\.btn\.svelte-[a-z0-9]+:hover:active`/.test(w)), true);
-check('a lone :hover is accepted, as Svelte scopes it to the component', refused.some((w) => / `\.svelte-[a-z0-9]+:hover`/.test(w)), false);
+check('a pseudo-class named like an Object.prototype key is refused', refused.some((w) => w.includes('`.btn:constructor`')), true);
+check('so is a second GPUI state on one selector', refused.some((w) => w.includes('`.btn:hover:active`')), true);
+check('a lone :hover is accepted, as Svelte scopes it to the component', refused.some((w) => w.includes(': `:hover` has')), false);
 check('an at-rule other than @media is refused', refused.some((w) => w.includes('`@supports (display: flex)`')), true);
 check('a nested rule is accepted', refused.some((w) => w.includes('&:hover')), false);
 check('every other selector is accepted', refused.length, 3);
@@ -35,7 +35,7 @@ check('the sheet registration survives a hot reload', /\$define_styles\("svelte-
 check('the renderer specifier stays stable', busted.includes("'gpuix-svelte/renderer'") && busted.includes('"gpuix-svelte/renderer"'), true);
 check('nothing in the appended code got busted', busted.includes('renderer?v='), false);
 
-// --- runtime half ------------------------------------------------------------
+// --- the renderer ------------------------------------------------------------
 const Styled = (await import('./Styled.svelte')).default;
 mount_headless(Styled);
 
