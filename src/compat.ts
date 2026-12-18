@@ -4,35 +4,120 @@
  */
 
 import { untrack } from 'svelte';
-import { on_window_key } from './renderer.ts';
+import renderer, { on_window_key } from './renderer.ts';
 import { window_size } from './window.ts';
-import type { GpuixEvent } from './types.ts';
+import type { GpuixEvent, ShadowNode } from './types.ts';
 
 export { window_size };
 
-/** `bind:this` as an attachment: the node while it is mounted, then null unless something else took its place. */
+/**
+ * `bind:this` as an attachment: the node while it is mounted, then null unless something else took its place. The null
+ * waits for a microtask, as it did in Svelte's own until 5.x moved it into the parent's teardown: when rows of a keyed
+ * `{#each}` swap places, every row takes its new slot before any lets go of its old one, so none clears another's.
+ */
 export function bind_this<T>(node: T, set: (value: T | null) => void, get: () => unknown): () => void {
 	untrack(() => set(node));
 	return () => {
-		untrack(() => {
-			if (get() === node) set(null);
+		queueMicrotask(() => {
+			if (untrack(get) === node) set(null);
 		});
 	};
 }
 
-/** What `bind:value` on a number or range input holds: a number, or null for an empty field. */
-export const to_number = (value: string | undefined): number | null => (value === undefined || value.trim() === '' ? null : +value);
+/** What `bind:value` on a number or range input holds: a number, or null for an empty field or one that is no number yet (`-`, `1e`). */
+export function to_number(value: string | undefined): number | null {
+	if (value === undefined || value.trim() === '') return null;
+	const number = +value;
+	return Number.isFinite(number) ? number : null;
+}
+
+/** A number input's edit: the field keeps showing what was typed, and the binding gets its number. */
+export function number_edit(event: GpuixEvent): number | null {
+	event.currentTarget.attrs.value = event.value ?? '';
+	return to_number(event.value);
+}
+
+/**
+ * A number input's `value`, from its binding: the field is only rewritten when it shows another number, so `-`, `1.`
+ * and `1e` stay while they are typed, as Svelte leaves them in a browser.
+ */
+export function number_value(node: ShadowNode, get: () => number | null | undefined): void {
+	const value = get() ?? null;
+	const shown = node.attrs.value;
+	if (typeof shown === 'string' && to_number(shown) === value) return;
+	untrack(() => renderer.setAttribute(node, 'value', value === null ? '' : String(value)));
+}
+
+/** What a field held at its last edit, until `commit` hands it to the component's `onchange`. */
+const edits = new WeakMap<object, string>();
+
+/** A `bind:value` field's edit, which its own `onchange` hears about when the field is committed. */
+export function edited(event: GpuixEvent): void {
+	edits.set(event.currentTarget, event.value ?? '');
+}
+
+/**
+ * A browser's `change`: on blur, or Enter in an `<input>`, and only after an edit. GPUI's `change` comes with every
+ * keystroke, which is a browser's `input`.
+ */
+export function commit(event: GpuixEvent, handler: ((event: GpuixEvent) => unknown) | null | undefined): void {
+	const target = event.currentTarget;
+	if (!edits.has(target)) return;
+	const value = edits.get(target);
+	edits.delete(target);
+	handler?.({ ...event, type: 'change', value });
+}
 
 export interface WindowHandlers {
 	keydown?: (event: GpuixEvent) => void;
 	keyup?: (event: GpuixEvent) => void;
 }
 
+/** GPUI's key names where the DOM's `KeyboardEvent.key` differs; a letter or digit is the same, an F key is `f2` against `F2`. */
+const DOM_KEYS: Record<string, string> = {
+	enter: 'Enter',
+	escape: 'Escape',
+	tab: 'Tab',
+	backspace: 'Backspace',
+	delete: 'Delete',
+	insert: 'Insert',
+	space: ' ',
+	up: 'ArrowUp',
+	down: 'ArrowDown',
+	left: 'ArrowLeft',
+	right: 'ArrowRight',
+	home: 'Home',
+	end: 'End',
+	pageup: 'PageUp',
+	pagedown: 'PageDown',
+	shift: 'Shift',
+	control: 'Control',
+	alt: 'Alt',
+	cmd: 'Meta',
+	platform: 'Meta',
+	function: 'Fn',
+	capslock: 'CapsLock',
+	menu: 'ContextMenu'
+};
+
+/** A GPUI key name as a browser's `KeyboardEvent.key` spells it, so a handler written for the browser compares the same. */
+export function dom_key(key: string | undefined, key_char?: string): string {
+	if (key === undefined) return 'Unidentified';
+	if (key in DOM_KEYS) return DOM_KEYS[key];
+	if (/^f\d{1,2}$/.test(key)) return key.toUpperCase();
+	// With Shift held, a browser reports the character the key made: `A`, `!`.
+	return key_char && key_char.length === 1 && key.length === 1 ? key_char : key;
+}
+
+/** The event a browser's window key handler expects, with the DOM's key names. */
+const dom_key_event = (event: GpuixEvent): GpuixEvent => ({ ...event, key: dom_key(event.key, event.keyChar) });
+
 /** `<svelte:window>`'s key handlers for as long as the calling effect runs. */
 export function window_events(handlers: WindowHandlers): () => void {
 	const stops: Array<() => void> = [];
-	if (handlers.keydown) stops.push(on_window_key('keydown', handlers.keydown));
-	if (handlers.keyup) stops.push(on_window_key('keyup', handlers.keyup));
+	const { keydown, keyup } = handlers;
+	if (keydown) stops.push(on_window_key('keydown', (event) => keydown(dom_key_event(event))));
+	if (keyup) stops.push(on_window_key('keyup', (event) => keyup(dom_key_event(event))));
 	return () => {
 		for (const stop of stops) stop();
 	};
@@ -48,154 +133,11 @@ export function on_resize(handler: (event: { type: 'resize'; width: number; heig
 	};
 }
 
-export interface HtmlNode {
-	/** null for a text run. */
-	tag: string | null;
-	text: string;
-	attrs: Record<string, string>;
-	children: HtmlNode[];
-	void: boolean;
-}
+export { parse_html, svg_source, type HtmlNode } from './parse-html.ts';
 
-/** Elements whose content is dropped along with them: script, styles, frames and form plumbing a window cannot run. */
-const DROPPED = new Set(['script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'template', 'noscript', 'link', 'meta', 'base', 'title', 'head']);
-
-const VOID = new Set(['area', 'br', 'col', 'hr', 'img', 'input', 'source', 'track', 'wbr']);
-
-const RAW = new Set(['pre', 'textarea', 'code']);
-
-const ENTITIES: Record<string, string> = {
-	amp: '&',
-	lt: '<',
-	gt: '>',
-	quot: '"',
-	apos: "'",
-	nbsp: '\u00a0',
-	copy: '©',
-	reg: '®',
-	trade: '™',
-	hellip: '…',
-	mdash: '—',
-	ndash: '–',
-	lsquo: '‘',
-	rsquo: '’',
-	ldquo: '“',
-	rdquo: '”',
-	laquo: '«',
-	raquo: '»',
-	middot: '·',
-	bull: '•',
-	times: '×',
-	divide: '÷',
-	deg: '°',
-	larr: '←',
-	rarr: '→',
-	uarr: '↑',
-	darr: '↓'
-};
-
-function decode(text: string): string {
-	return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (match, entity: string) => {
-		if (entity[0] === '#') {
-			const code = entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-			return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-		}
-		return ENTITIES[entity.toLowerCase()] ?? match;
-	});
-}
-
-const UNSAFE_URL = /^\s*(?:javascript|vbscript|data:text\/html)/i;
-
-function safe_attribute(name: string, value: string): boolean {
-	if (name.startsWith('on')) return false;
-	if ((name === 'href' || name === 'src' || name === 'xlink:href' || name === 'action' || name === 'formaction') && UNSAFE_URL.test(value)) return false;
-	return /^[a-z_:][a-z0-9_.:-]*$/i.test(name);
-}
-
-const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-
-/**
- * An HTML string as a tree `{@html}` can render with elements of its own: scripts, styles, frames, comments
- * and event handler attributes are dropped, entities decoded, and runs of whitespace collapsed outside `pre`.
- */
-export function parse_html(html: unknown): HtmlNode[] {
-	const source = html === null || html === undefined ? '' : String(html);
-	const root: HtmlNode = { tag: '#root', text: '', attrs: {}, children: [], void: false };
-	const stack: HtmlNode[] = [root];
-	let raw = 0;
-	let index = 0;
-
-	const push_text = (value: string) => {
-		const text = raw > 0 ? decode(value) : decode(value.replace(/\s+/g, ' '));
-		if (raw === 0 && text.trim() === '') return;
-		stack[stack.length - 1].children.push({ tag: null, text, attrs: {}, children: [], void: false });
-	};
-
-	while (index < source.length) {
-		const lt = source.indexOf('<', index);
-		if (lt === -1) {
-			push_text(source.slice(index));
-			break;
-		}
-		if (lt > index) push_text(source.slice(index, lt));
-
-		if (source.startsWith('<!--', lt)) {
-			const end = source.indexOf('-->', lt + 4);
-			index = end === -1 ? source.length : end + 3;
-			continue;
-		}
-		if (source[lt + 1] === '!' || source[lt + 1] === '?') {
-			const end = source.indexOf('>', lt);
-			index = end === -1 ? source.length : end + 1;
-			continue;
-		}
-
-		const close = /^<\/([a-zA-Z][\w:-]*)\s*>/.exec(source.slice(lt));
-		if (close) {
-			const tag = close[1].toLowerCase();
-			const at = stack.findLastIndex((node) => node.tag === tag);
-			if (at > 0) {
-				for (let i = stack.length - 1; i >= at; i--) if (RAW.has(stack[i].tag!)) raw--;
-				stack.length = at;
-			}
-			index = lt + close[0].length;
-			continue;
-		}
-
-		const open = /^<([a-zA-Z][\w:-]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/.exec(source.slice(lt));
-		if (!open) {
-			// A `<` that starts no tag is text, the way a browser reads it.
-			push_text('<');
-			index = lt + 1;
-			continue;
-		}
-		index = lt + open[0].length;
-		const tag = open[1].toLowerCase();
-
-		if (DROPPED.has(tag)) {
-			if (open[3] !== '/') {
-				const end = source.toLowerCase().indexOf(`</${tag}`, index);
-				const after = end === -1 ? -1 : source.indexOf('>', end);
-				index = after === -1 ? source.length : after + 1;
-			}
-			continue;
-		}
-
-		const attrs: Record<string, string> = {};
-		for (const match of open[2].matchAll(ATTRIBUTE)) {
-			const name = match[1].toLowerCase();
-			const value = decode(match[2] ?? match[3] ?? match[4] ?? '');
-			if (safe_attribute(name, value)) attrs[name] = value;
-		}
-
-		const self_closing = open[3] === '/' || VOID.has(tag);
-		const node: HtmlNode = { tag, text: '', attrs, children: [], void: self_closing };
-		stack[stack.length - 1].children.push(node);
-		if (!self_closing) {
-			stack.push(node);
-			if (RAW.has(tag)) raw++;
-		}
-	}
-
-	return root.children;
-}
+/** An attribute value from a component, for the opening tag `svg_source` gets. */
+export const attr = (value: unknown) =>
+	String(value ?? '')
+		.replace(/&/g, '&amp;')
+		.replace(/"/g, '&quot;')
+		.replace(/</g, '&lt;');

@@ -167,8 +167,12 @@ let commit_scheduled = false;
 
 const warned_tags = new Set<string>();
 
-/** Svelte deep-proxies a plain object put in `$state`, so a node a component holds would stop being itself; one with its own prototype is left alone, as a DOM node is. */
-const SHADOW_NODE: object = Object.freeze({});
+/**
+ * Svelte deep-proxies a plain object put in `$state`, so a node a component holds would stop being itself; one with its
+ * own prototype is left alone, as a DOM node is. Being an `EventTarget` to `instanceof` also has `$state.snapshot`
+ * return the node as it is, where it would otherwise clone the whole shadow tree under it.
+ */
+const SHADOW_NODE: object = Object.freeze(Object.create(EventTarget.prototype));
 
 /**
  * Window-level key and selection events arrive on whatever id `setWindowKeyEvents` and

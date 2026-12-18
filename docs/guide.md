@@ -11,9 +11,9 @@ Inputs report through events, and the event carries the value:
 
 `onchange` fires on every edit; there is no `oninput`.
 
-`bind:value={text}` compiles too, into exactly that pair (see
-[markup written for a browser](#markup-written-for-a-browser)), so a form written for the browser
-needs no rewrite.
+`bind:value={text}` compiles too (see [markup written for a browser](#markup-written-for-a-browser)),
+and a browser form's own `oninput` and `onchange` keep their browser timing: `oninput` runs on
+every edit, and `onchange` once the edit is committed, on blur or on Enter.
 
 To get hold of an element, use `{@attach (node) => …}` (or `use:`). To measure it,
 `get_native().getElementBounds(node.nativeId)` returns its border box (padding and border
@@ -37,16 +37,21 @@ the browser compiles as it is. Each rewrite says at compile time where it does l
 | You write | It compiles to |
 |---|---|
 | `bind:this={el}` | `{@attach}` that sets `el` to the shadow node, and back to `null` when it goes |
-| `bind:value={v}` | `value={v}` and an `onchange` that sets `v`; a number or range input stores a number, or `null` when empty |
+| `bind:value={v}` | `value={v}` and a per-edit handler that sets `v`; a number or range input stores a number, or `null` while the text isn't one (`-`, `1e`), and keeps that text as typed |
 | `bind:clientWidth`, `clientHeight`, `offsetWidth`, `offsetHeight` | an `onlayout` that sets it from the border box |
 | `bind:checked`, `bind:open` | the attribute alone, with a warning: nothing reports the state back yet |
-| `<svelte:window onkeydown onkeyup>` | `on_window_key`; the `…capture` forms warn that they run after the focused element |
+| `<svelte:window onkeydown onkeyup>` | `on_window_key`, with the key named as a browser names it (`Escape`, `ArrowDown`, `F2`); the `…capture` forms warn that they run after the focused element |
 | `<svelte:window onresize>`, `bind:innerWidth` and the other sizes | an effect on `window_size` |
-| `{@html markup}` | elements built from `parse_html(markup)`: no scripts, styles, frames, comments or `on…` attributes |
+| `{@html markup}` | elements built from `parse_html(markup)`, which keeps text and layout tags, `http(s)`, `mailto` and relative links, `http(s)` images and an inline `<svg>`, and drops the rest |
+| `<svg …>{@html icon}</svg>` | one `<svg source>` with the outer element's attributes around the icon |
 
-An element's own `onchange` or `onlayout` beside the binding still runs, after it. Other window
-events, such as `onpointerdown` or `onhashchange`, have no GPUI counterpart and are dropped with a
-warning. Any other binding is left for the compiler to refuse. The same rewrite is a Svelte
+An element's own `onlayout` beside a size binding still runs, after it. An inline `<svg>` keeps its
+`<style>` but no scripts, links, `on…` attributes or external `url()`; markup nested past 64 levels
+is unwrapped rather than built. A window handler's `event.target` is not an element, so
+`event.target instanceof HTMLElement` throws, and the compiler warns where a component does that.
+Other window events, such as `onpointerdown` or `onhashchange`, have no GPUI counterpart and are
+dropped with a warning; to close an overlay on an outside click, give it `onmousedownoutside`.
+`onchange="…"` as a string is browser script and is dropped with a warning. Any other binding is left for the compiler to refuse. The same rewrite is a Svelte
 preprocessor, `gpuix_preprocess()` from `gpuix-svelte/preprocess`, for a bundler or `svelte-check`
 that compiles for GPUI; its runtime half is `gpuix-svelte/compat`.
 

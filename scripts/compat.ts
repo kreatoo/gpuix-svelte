@@ -1,7 +1,9 @@
 // The conformance report: compiles every component of a corpus (yazi's web/src, pinned in corpus/yazi) the way the
 // loaders do and counts what still does not reach GPUI. `--json` writes the whole report, `--baseline` compares the
 // headline numbers with a saved run, `--summary` appends that comparison as Markdown (CI hands it $GITHUB_STEP_SUMMARY),
-// `--write-baseline` saves this run's headline numbers as the new baseline, and `--check` fails when a number went up.
+// `--write-baseline` saves this run's headline numbers as the new baseline, and `--check` fails unless the numbers match the
+// baseline for the same corpus commit: one that went up is a regression, and one that went down is a gain to lock in with
+// `--write-baseline`.
 
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -166,25 +168,35 @@ function scan_dom(text: string, file: string) {
 
 type TemplateNode = { type?: string; name?: string; attributes?: TemplateNode[]; [key: string]: unknown };
 
-function scan_template(value: unknown, file: string) {
+/**
+ * Whether a tag written for the browser reaches GPUI as the element it names. `code` and `text` are GPUI element types,
+ * but an HTML `<code>` span becomes GPUI's code block and an SVG `<text>` is no text element, so neither counts.
+ */
+function mapped(tag: string, in_svg: boolean): boolean {
+	if (tag === 'button') return true;
+	if (tag === 'code' || (in_svg && tag === 'text')) return false;
+	return GPUI_TAGS.has(tag);
+}
+
+function scan_template(value: unknown, file: string, in_svg = false) {
 	if (Array.isArray(value)) {
-		for (const item of value) scan_template(item, file);
+		for (const item of value) scan_template(item, file, in_svg);
 		return;
 	}
 	if (value === null || typeof value !== 'object') return;
 	const node = value as TemplateNode;
-	if (node.type === 'RegularElement' && node.name) {
-		if (!GPUI_TAGS.has(node.name) && node.name !== 'button') tags_unmapped.add(node.name, file);
+	if (node.type === 'RegularElement' && node.name && !mapped(node.name, in_svg)) tags_unmapped.add(node.name, file);
+	// A component that spreads `aria-*` onto its root drops them there just the same.
+	if ((node.type === 'RegularElement' || node.type === 'Component') && node.name) {
 		for (const attribute of node.attributes ?? []) {
 			if (attribute.type === 'Attribute' && attribute.name?.startsWith('aria-') && !UNIVERSAL_PROPS.has(attribute.name)) aria_dropped.add(attribute.name, file);
 		}
 	}
+	const svg = in_svg || (node.type === 'RegularElement' && node.name === 'svg');
 	for (const key in node) {
-		if (key !== 'type' && key !== 'name') scan_template(node[key], file);
+		if (key !== 'type' && key !== 'name') scan_template(node[key], file, svg);
 	}
 }
-
-const STYLE_BLOCK = /<style[^>]*>[\s\S]*?<\/style>/g;
 
 for (const file of files) {
 	const source = readFileSync(join(corpus, file), 'utf8');
@@ -223,7 +235,8 @@ for (const file of files) {
 	const ast = parse(source, { modern: true });
 	if (ast.css) scan_css(ast.css.children as CssNode[], file, true);
 	scan_template(ast.fragment, file);
-	scan_dom(source.replace(STYLE_BLOCK, ''), file);
+	// Cut the style block where the parser found it: a regex would start at a `<style>` mentioned in a script comment.
+	scan_dom(ast.css ? source.slice(0, ast.css.start) + source.slice(ast.css.end) : source, file);
 }
 
 let commit: string | null = null;
@@ -310,8 +323,23 @@ if (values.json) writeFileSync(values.json, JSON.stringify(report, null, '\t') +
 if (values.summary) appendFileSync(values.summary, markdown + '\n');
 if (values['write-baseline']) writeFileSync(values.baseline!, JSON.stringify({ commit, headline }, null, '\t') + '\n');
 
-if (values.check && baseline && baseline.commit === commit) {
-	const worse = rows.filter((row, i) => i > 0 && typeof row.before === 'number' && row.now > row.before);
-	for (const row of worse) console.error(`[compat] ${row.label} went up from ${row.before} to ${row.now}`);
-	if (worse.length > 0) process.exit(1);
+if (values.check) {
+	const rerun = 'run `node scripts/compat.ts --write-baseline` and commit corpus/compat-baseline.json';
+	if (!baseline) {
+		console.error(`[compat] --check needs a baseline, and ${values.baseline} does not exist: ${rerun}`);
+		process.exit(1);
+	}
+	if (baseline.commit !== commit) {
+		console.error(`[compat] the baseline is for corpus commit ${baseline.commit ?? '(none)'}, and this run is for ${commit ?? '(none)'}: ${rerun}`);
+		process.exit(1);
+	}
+	const keys = Object.keys(headline) as Array<keyof typeof headline>;
+	const changed = keys.filter((key) => baseline.headline[key] !== headline[key]);
+	for (const key of changed) {
+		const before = baseline.headline[key];
+		if (before === undefined) console.error(`[compat] the baseline has no number for ${LABELS[key]}: ${rerun}`);
+		else if (key === 'components' || headline[key] > before) console.error(`[compat] ${LABELS[key]} went from ${before} to ${headline[key]}`);
+		else console.error(`[compat] ${LABELS[key]} went down from ${before} to ${headline[key]}; lock the gain in: ${rerun}`);
+	}
+	if (changed.length > 0) process.exit(1);
 }

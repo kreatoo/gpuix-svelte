@@ -6,7 +6,7 @@
 import { compile, parse, type AST } from 'svelte/compiler';
 import { IMPORTANT, parse_css_text } from './style.ts';
 import { MEDIA_FEATURES, media_constant, parse_media_query } from './media.ts';
-import { preprocess } from './preprocess.ts';
+import { original_offset, preprocess, sorted_edits, type Edit } from './preprocess.ts';
 import type { ClassRule, Pseudo, RootRule } from './types.ts';
 
 type Warn = (message: string) => void;
@@ -152,14 +152,19 @@ type TemplateNode = { type?: string; name?: string; start: number; end: number; 
  * `<svelte:options preserveWhitespace />` turns it off for the component.
  */
 export function collapse_whitespace(source: string): string {
+	return collapse_whitespace_edits(source).code;
+}
+
+/** `collapse_whitespace`, with where each change went, to take a compile error's offset back to the source. */
+export function collapse_whitespace_edits(source: string): { code: string; edits: Edit[] } {
 	let fragment: unknown;
 	try {
 		const root = parse(source, { modern: true });
-		if (root.options?.preserveWhitespace) return source;
+		if (root.options?.preserveWhitespace) return { code: source, edits: [] };
 		fragment = root.fragment;
 	} catch {
 		// The compile reports it, against the source as written.
-		return source;
+		return { code: source, edits: [] };
 	}
 
 	const edits: Array<[number, number, string]> = [];
@@ -193,7 +198,42 @@ export function collapse_whitespace(source: string): string {
 
 	let out = source;
 	for (const [start, end, text] of edits.sort((a, b) => b[0] - a[0])) out = out.slice(0, start) + text + out.slice(end);
-	return out;
+	return { code: out, edits: sorted_edits(edits.map(([start, end, text]) => ({ start, end, length: text.length }))) };
+}
+
+interface Located {
+	position?: [number, number];
+	start?: { line: number; column: number; character: number };
+	end?: { line: number; column: number; character: number };
+	frame?: string;
+}
+
+function locate(source: string, offset: number) {
+	const before = source.slice(0, offset);
+	return { line: before.split('\n').length, column: offset - before.lastIndexOf('\n') - 1, character: offset };
+}
+
+/** The compiler's code frame, against the source as written. */
+function code_frame(source: string, line: number, column: number) {
+	const lines = source.split('\n');
+	const width = String(Math.min(line + 1, lines.length)).length;
+	const out: string[] = [];
+	for (let n = Math.max(1, line - 2); n <= Math.min(line + 1, lines.length); n++) {
+		out.push(`${String(n).padStart(width)}: ${lines[n - 1].replace(/\t/g, '  ')}`);
+		if (n === line) out.push(' '.repeat(width + 2 + lines[n - 1].slice(0, column).replace(/\t/g, '  ').length) + '^');
+	}
+	return out.join('\n');
+}
+
+/** Points a compile error's location, which is in the rewritten code, at the component as written. */
+function relocate(error: Located, source: string, back: (offset: number) => number) {
+	if (!error.position || !error.start) return;
+	const start = back(error.position[0]);
+	const end = Math.max(start, back(error.position[1]));
+	error.position = [start, end];
+	error.start = locate(source, start);
+	error.end = locate(source, end);
+	error.frame = code_frame(source, error.start.line, error.start.column);
 }
 
 /** A file's `:root` rules replace the ones it declared before, so they are keyed by its path, hashed to keep the build machine's out of a shipped app. */
@@ -209,21 +249,30 @@ function file_key(path: string) {
  */
 export function compile_source(source: string, path: string, renderer_module: string, warn: Warn = console.warn, hot = false): string {
 	let scope = null as string | null;
-	const preprocessed = preprocess(source, renderer_module);
+	const written = source;
+	const preprocessed = preprocess(source, renderer_module, path);
 	for (const warning of preprocessed.warnings) warn(`[gpuix-svelte] ${path}: ${warning}`);
-	source = collapse_whitespace(preprocessed.code);
+	const collapsed = collapse_whitespace_edits(preprocessed.code);
+	source = collapsed.code;
 
-	const { js, warnings, ast } = compile(source, {
-		filename: path,
-		generate: 'client',
-		runes: true,
-		modernAst: true,
-		// The value returned here is the class the compiler stamps on every element a
-		// selector matches, which is how the renderer finds the right sheet at runtime.
-		cssHash: (args) => (scope = `svelte-${args.hash(args.css)}`),
-		// Without async a component can't `await` in its script or markup.
-		experimental: { customRenderer: renderer_module, async: true }
-	});
+	let compiled: ReturnType<typeof compile>;
+	try {
+		compiled = compile(source, {
+			filename: path,
+			generate: 'client',
+			runes: true,
+			modernAst: true,
+			// The value returned here is the class the compiler stamps on every element a
+			// selector matches, which is how the renderer finds the right sheet at runtime.
+			cssHash: (args) => (scope = `svelte-${args.hash(args.css)}`),
+			// Without async a component can't `await` in its script or markup.
+			experimental: { customRenderer: renderer_module, async: true }
+		});
+	} catch (error) {
+		relocate(error as Located, written, (offset) => original_offset(preprocessed.edits, original_offset(collapsed.edits, offset)));
+		throw error;
+	}
+	const { js, warnings, ast } = compiled;
 
 	for (const warning of warnings) {
 		warn(`[gpuix-svelte] ${path}: ${warning.message}`);

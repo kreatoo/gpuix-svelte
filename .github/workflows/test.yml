@@ -121,7 +121,7 @@ jobs:
       # Bun-only like the build: a built app installs its desktop entry and sets _NET_WM_ICON on its X11 window.
       - run: xvfb-run -a npm run test:linux-icon
 
-  # The conformance report over yazi's web/src: the step summary shows each number against the baseline, and a number going up fails the job.
+  # The conformance report over yazi's web/src: the step summary shows each number against the baseline, and any change fails the job (a gain is locked in with --write-baseline).
   compat:
     runs-on: ubuntu-latest
     steps:
