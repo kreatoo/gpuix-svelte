@@ -435,13 +435,14 @@ function compile_inner(complex: AST.CSS.ComplexSelector, ctx: Ctx): { sel: Compl
 	return { sel: { s: compounds, j: joins }, spec: pack(spec), state, el };
 }
 
-/** The key a rule is indexed by: `html` for a rule only `<html>` matches, else its subject's id, else a class (not Svelte's scope class when another is there), else its tag, else `*`. */
+/** The key a rule is indexed by: `html` for a rule only `<html>` matches, else its subject's id, else its last class (not Svelte's scope class when another is there; in `.item.active` the later class is
+ * usually the rarer one, so fewer elements try the rule), else its tag, else `*`. */
 function index_key(subject: Compound, scope: string | null): string {
 	// Only `<html>` matches these, and it is tried for the root element alone, whatever else the compound tests.
 	if (subject.t === 'html' || subject.p?.some((test) => test.k === 'root')) return 'html';
 	if (subject.id !== undefined) return `#${subject.id}`;
 	const classes = subject.c ?? [];
-	const own = classes.find((name) => name !== scope && !name.startsWith('svelte-'));
+	const own = classes.findLast((name) => name !== scope && !name.startsWith('svelte-'));
 	if (own !== undefined) return `.${own}`;
 	if (subject.t !== undefined) return subject.t;
 	// Svelte's scope class is on every element of the component, which is still fewer than every element.

@@ -49,6 +49,8 @@ export function component(): string {
 	const rows = Array.from({ length: ${ROWS} }, (_, i) => i);
 	const cells = Array.from({ length: ${CELLS} }, (_, j) => j);
 	let dark = $state(false);
+	// \`leaf\` and \`mark\` are read last in the markup's conditions, so flipping one re-runs only the one cell's
+	// effect that can change, and the benchmark times the renderer rather than 1,900 Svelte effects.
 	let leaf = $state(false);
 	let mark = $state(false);
 
@@ -69,8 +71,8 @@ export function component(): string {
 		{#each rows as i (i)}
 			<div class="row r{i % 50}">
 				{#each cells as j (j)}
-					{#if mark && i === ${MARK.row} && j === ${MARK.at}}<text class="cell mark k0" testId="mark">m</text>{/if}
-					<text class="cell k{kind(i, j)}" class:on={leaf && i === ${LEAF.row} && j === ${LEAF.cell}} testId="c{i}-{j}">{i}.{j}</text>
+					{#if i === ${MARK.row} && j === ${MARK.at} && mark}<text class="cell mark k0" testId="mark">m</text>{/if}
+					<text class="cell k{kind(i, j)}" class:on={i === ${LEAF.row} && j === ${LEAF.cell} && leaf} testId="c{i}-{j}">{i}.{j}</text>
 				{/each}
 			</div>
 		{/each}

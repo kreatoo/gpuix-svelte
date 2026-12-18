@@ -557,19 +557,35 @@ function restyle_later(n: ShadowNode) {
 	mark_dirty();
 }
 
-/** Whether `n` is in the bucket a rule with this index key sits in, which every rule that can match it does. */
-function has_key(n: ShadowNode, key: string): boolean {
-	switch (key[0]) {
-		case '*':
-			return true;
-		case '.':
-			return classes_of(n).has(key.slice(1));
-		case '#':
-			return n.attrs.id === key.slice(1);
-		default:
-			if (key === 'html') return n === root_node;
-			return (n === root_node ? 'body' : n.name.toLowerCase()) === key;
+/** Index keys (`*`, `html`, `.class`, `#id`, a tag), sorted by kind so an element is checked against them by its own few names. */
+interface KeySet {
+	any: boolean;
+	html: boolean;
+	classes: Set<string>;
+	ids: Set<string>;
+	tags: Set<string>;
+}
+
+function key_set(keys: Iterable<string>): KeySet {
+	const set: KeySet = { any: false, html: false, classes: new Set(), ids: new Set(), tags: new Set() };
+	for (const key of keys) {
+		if (key === '*') set.any = true;
+		else if (key === 'html') set.html = true;
+		else if (key[0] === '.') set.classes.add(key.slice(1));
+		else if (key[0] === '#') set.ids.add(key.slice(1));
+		else set.tags.add(key);
 	}
+	return set;
+}
+
+/** Whether `n` is in a bucket one of these index keys names, which every rule that can match it sits in. */
+function has_any_key(n: ShadowNode, keys: KeySet): boolean {
+	if (keys.any) return true;
+	if (n === root_node && keys.html) return true;
+	if (keys.tags.size > 0 && keys.tags.has(n === root_node ? 'body' : n.name.toLowerCase())) return true;
+	if (keys.ids.size > 0 && typeof n.attrs.id === 'string' && keys.ids.has(n.attrs.id)) return true;
+	if (keys.classes.size > 0) for (const c of classes_of(n)) if (keys.classes.has(c)) return true;
+	return false;
 }
 
 const element_parent = (n: ShadowNode) => (n.parent !== null && n.parent.kind === 'element' ? n.parent : null);
@@ -665,14 +681,9 @@ function invalidate(el: ShadowNode, keys: Iterable<string>, changed = false) {
 			restyle_later(el);
 			continue;
 		}
+		const keys = key_set(rule_keys);
 		walk(el, path, 0, (n) => {
-			if (stale.has(n)) return;
-			for (const key of rule_keys) {
-				if (has_key(n, key)) {
-					restyle_later(n);
-					return;
-				}
-			}
+			if (!stale.has(n) && has_any_key(n, keys)) restyle_later(n);
 		});
 	}
 }
@@ -718,14 +729,9 @@ function invalidate_outward(el: ShadowNode, keys: Iterable<string>) {
 		}
 	}
 	for (const [path, rule_keys] of outward) {
+		const keys = key_set(rule_keys);
 		walk(el, path, 0, (n) => {
-			if (n === el || stale.has(n)) return;
-			for (const key of rule_keys) {
-				if (has_key(n, key)) {
-					restyle_later(n);
-					return;
-				}
-			}
+			if (n !== el && !stale.has(n) && has_any_key(n, keys)) restyle_later(n);
 		});
 	}
 }
@@ -1316,8 +1322,9 @@ export function set_html_attribute(name: string, value: string | null) {
 	const root = root_node;
 	for (const key of attr_keys(name, before, value ?? undefined)) {
 		for (const [path, rule_keys] of deps.get(key) ?? []) {
+			const keys = key_set(rule_keys);
 			const visit = (n: ShadowNode) => {
-				if (!stale.has(n) && [...rule_keys].some((k) => has_key(n, k))) restyle_later(n);
+				if (!stale.has(n) && has_any_key(n, keys)) restyle_later(n);
 			};
 			// `<html>` holds the root element and nothing else: its rules style that element, and a step down lands on it.
 			if (path === '') visit(root);
@@ -1557,11 +1564,10 @@ export function commit() {
 		styled_version = sheets_version();
 		track_focus();
 		// A sheet loaded or reloaded: what its rules match, before or after, can be anywhere in the tree, and nothing else changed.
-		const keys = take_changed_keys();
-		const all = keys.has('*');
+		const keys = key_set(take_changed_keys());
 		for (const n of by_id.values()) {
 			if (n.kind !== 'element' || !n.live) continue;
-			if (all || [...keys].some((key) => has_key(n, key))) apply_style(n);
+			if (has_any_key(n, keys)) apply_style(n);
 		}
 	}
 	if (vars_moved && !remounting) {
