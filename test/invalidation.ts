@@ -15,6 +15,8 @@ const api = component as unknown as {
 	remove(name: string): void;
 	set_note(value: string | null): void;
 	set_leaf(value: string): void;
+	swap_cells(): void;
+	to_front(name: string): void;
 };
 
 const by_test_id = (id: string): FakeNode | undefined => [...native.nodes.values()].find((n) => n.props.testId === id);
@@ -63,4 +65,10 @@ check('one leaf\'s class restyles that leaf, and no neighbour no rule ties to it
 run = counted(() => api.set_leaf('leaf'));
 check('and back', [names(run.ids), color('leaf')], [['leaf'], null]);
 
-finish('invalidation', 14);
+// Moves within one parent, as a keyed {#each} reorders.
+run = counted(() => api.swap_cells());
+check('a reorder no rule reads the order of restyles nothing', [run.ids, run.restyles], [[], 0]);
+run = counted(() => api.to_front('b'));
+check('one a `+` rule reads leaves both moved elements styled for their new neighbours', [by_test_id('li-b')?.style.marginTop ?? null, by_test_id('li-a')?.style.marginTop], [null, 1]);
+
+finish('invalidation', 16);

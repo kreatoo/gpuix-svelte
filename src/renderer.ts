@@ -1202,7 +1202,10 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 			if (from !== parent && (n.nativeId !== null || is_boxless(n))) {
 				restyle_readers(n);
 				restyle_tree(n);
-			} else if (n.nativeId !== null) restyle_later(n);
+			} else if (n.nativeId !== null) {
+				// A move within its parent changes only what `n` and what it holds read of its place among siblings.
+				invalidate(n, ['adj', 'adjn', 'first', 'last', 'nth']);
+			}
 			materialize(n);
 			attach(n); // GPUI reparents on insertBefore/appendChild
 			attach_portals();

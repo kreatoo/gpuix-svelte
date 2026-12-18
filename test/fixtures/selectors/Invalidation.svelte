@@ -3,6 +3,7 @@
 	let items = $state(['a', 'b', 'c', 'd', 'e', 'f']);
 	let note = $state<string | null>(null);
 	let leaf = $state('leaf');
+	let cells = $state([...Array(12).keys()]);
 
 	export function toggle_dark() {
 		dark = !dark;
@@ -19,10 +20,16 @@
 	export function set_leaf(value: string) {
 		leaf = value;
 	}
+	export function swap_cells() {
+		cells = [cells[1], cells[0], ...cells.slice(2)];
+	}
+	export function to_front(name: string) {
+		items = [name, ...items.filter((item) => item !== name)];
+	}
 </script>
 
 <div class="app" class:dark testId="app">
-	{#each Array(12).keys() as i (i)}<div class="cell" testId="cell{i}">{i}</div>{/each}
+	{#each cells as i (i)}<div class="cell" testId="cell{i}">{i}</div>{/each}
 	{#each Array(4).keys() as i (i)}<div class="cell label" testId="label{i}">{i}</div>{/each}
 	<div class="list" testId="list">
 		{#each items as item (item)}<text class:mark={item.startsWith('m')} testId="li-{item}">{item}</text>{/each}
